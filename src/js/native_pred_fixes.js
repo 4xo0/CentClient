@@ -84,18 +84,43 @@
   window.addEventListener("mouseup", scheduleInputFlush, false);
   window.addEventListener("mousemove", onMouseMove, { passive: true });
 
+  function hookRenderer(r) {
+    if (!r || r.__ccSortPatched || typeof r.sortEntitiesByZIndex !== "function") return;
+    r.__ccSortPatched = true;
+    const origSort = r.sortEntitiesByZIndex;
+    let cachedPkt = -1;
+    let cachedLen = -1;
+    let cachedOut = null;
+    r.sortEntitiesByZIndex = function (list) {
+      const pkt = gameState ? gameState.packetNumber : -2;
+      if (cachedOut && pkt === cachedPkt && list.length === cachedLen) {
+        return cachedOut;
+      }
+      cachedPkt = pkt;
+      cachedLen = list.length;
+      cachedOut = origSort.call(this, list);
+      return cachedOut;
+    };
+  }
+
   // Eliminate per-frame `this.renderCanvas.bind(this)` closure allocs and keep render unlocked.
   watch("lastRenderedPacket", (o) => typeof o.renderCanvas === "function", (o) => {
     if (o.__ccUnlock) return;
     o.__ccUnlock = true;
-    if (o.renderer) rendererRef = o.renderer;
+    if (o.renderer) {
+      rendererRef = o.renderer;
+      hookRenderer(rendererRef);
+    }
 
     const origRender = o.renderCanvas;
     let bound;
     let lastLoading = false;
     let lastFrameMs = 0;
     const wrapped = function () {
-      if (!rendererRef && this.renderer) rendererRef = this.renderer;
+      if (!rendererRef && this.renderer) {
+        rendererRef = this.renderer;
+        hookRenderer(rendererRef);
+      }
       const loading = Boolean(!this.state?.selectingHero && this.gameState && !this.gameState.disconnected && this.gameState.initial);
       if (loading !== lastLoading) {
         lastLoading = loading;
@@ -118,6 +143,19 @@
     bound = wrapped.bind(o);
     wrapped.bind = () => bound;
     o.renderCanvas = wrapped;
+  });
+
+  // Cap `HM` (native FPS HUD) pingSamples array so it doesn't grow to 1000+ entries & O(N) shift/reduce every frame.
+  watch("pingSamples", (o) => typeof o.render === "function" && Array.isArray(o.frameIntervals), (o) => {
+    if (o.__ccHmPatched) return;
+    o.__ccHmPatched = true;
+    const origHmRender = o.render;
+    o.render = function (ctx, cam, state) {
+      if (this.pingSamples.length > 16) {
+        this.pingSamples.splice(0, this.pingSamples.length - 16);
+      }
+      return origHmRender.call(this, ctx, cam, state);
+    };
   });
 
   // Patch native Entity.predict: when rAF lands on the exact ms of packet arrival (i === 0),

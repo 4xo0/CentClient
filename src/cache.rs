@@ -1,0 +1,416 @@
+#[cfg(target_os = "windows")]
+mod imp {
+    use crate::config::CentConfig;
+    use std::collections::{HashMap, HashSet};
+    use std::ffi::c_void;
+    use std::path::PathBuf;
+    use std::sync::{Mutex, OnceLock, RwLock};
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, ICoreWebView2, ICoreWebView2_2,
+        ICoreWebView2WebResourceRequestedEventArgs,
+    };
+    use webview2_com::WebResourceRequestedEventHandler;
+    use windows::Win32::Networking::WinHttp::{
+        WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_ADDREQ_FLAG_ADD, WINHTTP_FLAG_SECURE,
+        WINHTTP_QUERY_CONTENT_TYPE, WINHTTP_QUERY_ETAG, WINHTTP_QUERY_FLAG_NUMBER,
+        WINHTTP_QUERY_STATUS_CODE, WinHttpAddRequestHeaders, WinHttpCloseHandle, WinHttpConnect,
+        WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable, WinHttpQueryHeaders,
+        WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
+    };
+    use windows::Win32::UI::Shell::SHCreateMemStream;
+    use windows::core::{HSTRING, Interface, PCWSTR, PWSTR};
+    use wry::WebViewExtWindows;
+
+    static REFRESHED: OnceLock<Mutex<HashSet<u64>>> = OnceLock::new();
+    static MEM_CACHE: OnceLock<RwLock<HashMap<u64, (Vec<u8>, String)>>> = OnceLock::new();
+
+    fn mem_cache() -> &'static RwLock<HashMap<u64, (Vec<u8>, String)>> {
+        MEM_CACHE.get_or_init(|| RwLock::new(HashMap::new()))
+    }
+
+    pub fn preload() {
+        std::thread::spawn(|| {
+            let dir = cache_dir();
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                return;
+            };
+            let mut loaded = HashMap::new();
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) != Some("bin") {
+                    continue;
+                }
+                let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                    continue;
+                };
+                let Ok(key) = u64::from_str_radix(stem, 16) else {
+                    continue;
+                };
+                if let Ok(bytes) = std::fs::read(&path)
+                    && !bytes.is_empty()
+                {
+                    let ct = std::fs::read_to_string(dir.join(format!("{stem}.ct")))
+                        .unwrap_or_else(|_| "application/octet-stream".to_string());
+                    loaded.insert(key, (bytes, ct));
+                }
+            }
+            if let Ok(mut map) = mem_cache().write() {
+                map.extend(loaded);
+            }
+        });
+    }
+
+    fn cache_dir() -> PathBuf {
+        CentConfig::app_data_dir().join("AssetCache")
+    }
+
+    fn fnv1a64(s: &str) -> u64 {
+        let mut h: u64 = 0xcbf29ce484222325;
+        for b in s.bytes() {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        h
+    }
+
+    fn is_cacheable_url(url: &str) -> bool {
+        if !url.starts_with("https://evades.io/") {
+            return false;
+        }
+        let path = url.split('?').next().unwrap_or(url).to_ascii_lowercase();
+        path.ends_with(".js")
+            || path.ends_with(".css")
+            || path.ends_with(".png")
+            || path.ends_with(".webp")
+            || path.ends_with(".jpg")
+            || path.ends_with(".jpeg")
+            || path.ends_with(".svg")
+            || path.ends_with(".woff2")
+            || path.ends_with(".woff")
+            || path.ends_with(".ttf")
+            || path.ends_with(".ico")
+    }
+
+    fn guess_content_type(url: &str) -> &'static str {
+        let p = url.split('?').next().unwrap_or(url).to_ascii_lowercase();
+        if p.ends_with(".js") {
+            "application/javascript; charset=utf-8"
+        } else if p.ends_with(".css") {
+            "text/css; charset=utf-8"
+        } else if p.ends_with(".png") {
+            "image/png"
+        } else if p.ends_with(".webp") {
+            "image/webp"
+        } else if p.ends_with(".jpg") || p.ends_with(".jpeg") {
+            "image/jpeg"
+        } else if p.ends_with(".svg") {
+            "image/svg+xml"
+        } else if p.ends_with(".woff2") {
+            "font/woff2"
+        } else if p.ends_with(".woff") {
+            "font/woff"
+        } else if p.ends_with(".ttf") {
+            "font/ttf"
+        } else if p.ends_with(".ico") {
+            "image/x-icon"
+        } else {
+            "application/octet-stream"
+        }
+    }
+
+    /// Apply safe hot-path patches when caching Evades' main JS bundle:
+    /// 1. Lazy `toDataURL()` on sprite slices so startup doesn't synchronously PNG-encode every sprite.
+    fn patch_bundle(url: &str, bytes: Vec<u8>) -> Vec<u8> {
+        let path = url.split('?').next().unwrap_or(url);
+        if !path.ends_with(".js") || bytes.len() < 100_000 {
+            return bytes;
+        }
+        let Ok(mut s) = String::from_utf8(bytes) else {
+            return Vec::new();
+        };
+
+        // Lazy sprite `.src` instead of eager `r.toDataURL()` per sprite slice
+        const OLD_TO_DATA_URL_MIN: &str = "this.image=r,this.image.src=r.toDataURL(),this.context=i,this.src=this.image.src,";
+        const NEW_TO_DATA_URL_MIN: &str = "this.image=r,Object.defineProperty(r,\"src\",{configurable:!0,get(){return this.__s||(this.__s=this.toDataURL())}}),this.context=i,Object.defineProperty(this,\"src\",{configurable:!0,get(){return this.image.src}}),";
+        if s.contains(OLD_TO_DATA_URL_MIN) {
+            s = s.replacen(OLD_TO_DATA_URL_MIN, NEW_TO_DATA_URL_MIN, 1);
+        }
+
+        s.into_bytes()
+    }
+
+    fn fetch_winhttp(url: &str, etag: Option<&str>) -> Option<(u32, String, Option<String>, Vec<u8>)> {
+        let rest = url.strip_prefix("https://")?;
+        let (host, path) = match rest.find('/') {
+            Some(i) => (&rest[..i], &rest[i..]),
+            None => (rest, "/"),
+        };
+
+        unsafe {
+            let ua = HSTRING::from("CentClient");
+            let session = WinHttpOpen(
+                PCWSTR(ua.as_ptr()),
+                WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                PCWSTR::null(),
+                PCWSTR::null(),
+                0,
+            );
+            if session.is_null() {
+                return None;
+            }
+
+            let h_host = HSTRING::from(host);
+            let conn = WinHttpConnect(session, PCWSTR(h_host.as_ptr()), 443, 0);
+            if conn.is_null() {
+                let _ = WinHttpCloseHandle(session);
+                return None;
+            }
+
+            let h_verb = HSTRING::from("GET");
+            let h_path = HSTRING::from(path);
+            let req = WinHttpOpenRequest(
+                conn,
+                PCWSTR(h_verb.as_ptr()),
+                PCWSTR(h_path.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                std::ptr::null(),
+                WINHTTP_FLAG_SECURE,
+            );
+            if req.is_null() {
+                let _ = WinHttpCloseHandle(conn);
+                let _ = WinHttpCloseHandle(session);
+                return None;
+            }
+
+            if let Some(tag) = etag {
+                let hdr = HSTRING::from(format!("If-None-Match: {tag}\r\n"));
+                let _ = WinHttpAddRequestHeaders(req, hdr.as_wide(), WINHTTP_ADDREQ_FLAG_ADD);
+            }
+
+            let ok = WinHttpSendRequest(req, None, None, 0, 0, 0).is_ok()
+                && WinHttpReceiveResponse(req, std::ptr::null_mut()).is_ok();
+            if !ok {
+                let _ = WinHttpCloseHandle(req);
+                let _ = WinHttpCloseHandle(conn);
+                let _ = WinHttpCloseHandle(session);
+                return None;
+            }
+
+            let mut status: u32 = 0;
+            let mut status_len = std::mem::size_of::<u32>() as u32;
+            let _ = WinHttpQueryHeaders(
+                req,
+                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                PCWSTR::null(),
+                Some((&mut status as *mut u32).cast::<c_void>()),
+                &mut status_len,
+                std::ptr::null_mut(),
+            );
+
+            let mut ct_buf = [0u16; 256];
+            let mut ct_len = (ct_buf.len() * 2) as u32;
+            let content_type = if WinHttpQueryHeaders(
+                req,
+                WINHTTP_QUERY_CONTENT_TYPE,
+                PCWSTR::null(),
+                Some(ct_buf.as_mut_ptr().cast::<c_void>()),
+                &mut ct_len,
+                std::ptr::null_mut(),
+            )
+            .is_ok()
+            {
+                String::from_utf16_lossy(&ct_buf[..(ct_len as usize / 2)])
+            } else {
+                guess_content_type(url).to_string()
+            };
+
+            let mut et_buf = [0u16; 256];
+            let mut et_len = (et_buf.len() * 2) as u32;
+            let new_etag = if WinHttpQueryHeaders(
+                req,
+                WINHTTP_QUERY_ETAG,
+                PCWSTR::null(),
+                Some(et_buf.as_mut_ptr().cast::<c_void>()),
+                &mut et_len,
+                std::ptr::null_mut(),
+            )
+            .is_ok()
+            {
+                Some(String::from_utf16_lossy(&et_buf[..(et_len as usize / 2)]))
+            } else {
+                None
+            };
+
+            let mut body = Vec::new();
+            if status == 200 {
+                loop {
+                    let mut avail: u32 = 0;
+                    if WinHttpQueryDataAvailable(req, &mut avail).is_err() || avail == 0 {
+                        break;
+                    }
+                    let start = body.len();
+                    body.resize(start + avail as usize, 0);
+                    let mut read: u32 = 0;
+                    if WinHttpReadData(req, body[start..].as_mut_ptr().cast::<c_void>(), avail, &mut read).is_err()
+                        || read == 0
+                    {
+                        body.truncate(start);
+                        break;
+                    }
+                    body.truncate(start + read as usize);
+                }
+            }
+
+            let _ = WinHttpCloseHandle(req);
+            let _ = WinHttpCloseHandle(conn);
+            let _ = WinHttpCloseHandle(session);
+            Some((status, content_type, new_etag, body))
+        }
+    }
+
+    fn spawn_background_refresh(url: String, key: u64) {
+        let set = REFRESHED.get_or_init(|| Mutex::new(HashSet::new()));
+        if let Ok(mut guard) = set.lock() {
+            if !guard.insert(key) {
+                return;
+            }
+        }
+        std::thread::spawn(move || {
+            let dir = cache_dir();
+            let _ = std::fs::create_dir_all(&dir);
+            let etag_path = dir.join(format!("{key:016x}.etag"));
+            let old_etag = std::fs::read_to_string(&etag_path).ok();
+
+            let Some((status, ct, new_etag, body)) = fetch_winhttp(&url, old_etag.as_deref()) else {
+                return;
+            };
+            if status != 200 || body.is_empty() {
+                return;
+            }
+            let patched = patch_bundle(&url, body);
+            if patched.is_empty() {
+                return;
+            }
+            let tmp_path = dir.join(format!("{key:016x}.tmp"));
+            let bin_path = dir.join(format!("{key:016x}.bin"));
+            let ct_path = dir.join(format!("{key:016x}.ct"));
+            if std::fs::write(&tmp_path, &patched).is_ok() {
+                let _ = std::fs::rename(&tmp_path, &bin_path);
+                let _ = std::fs::write(&ct_path, ct);
+                if let Some(tag) = new_etag {
+                    let _ = std::fs::write(&etag_path, tag);
+                }
+            }
+        });
+    }
+
+    pub fn install(webview: &wry::WebView) {
+        let _ = std::fs::create_dir_all(cache_dir());
+        let controller = webview.controller();
+        let Ok(core): windows::core::Result<ICoreWebView2> = (unsafe { controller.CoreWebView2() }) else {
+            return;
+        };
+        let Ok(core2) = core.cast::<ICoreWebView2_2>() else {
+            return;
+        };
+        let Ok(env) = (unsafe { core2.Environment() }) else {
+            return;
+        };
+
+        let filter = HSTRING::from("https://evades.io/*");
+        unsafe {
+            let _ = core.AddWebResourceRequestedFilter(
+                PCWSTR(filter.as_ptr()),
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+            );
+        }
+
+        let handler = WebResourceRequestedEventHandler::create(Box::new(
+            move |_sender, args: Option<ICoreWebView2WebResourceRequestedEventArgs>| {
+                let Some(args) = args else {
+                    return Ok(());
+                };
+                let Ok(req) = (unsafe { args.Request() }) else {
+                    return Ok(());
+                };
+
+                let mut method_raw = PWSTR::null();
+                if unsafe { req.Method(&mut method_raw) }.is_err() || method_raw.is_null() {
+                    return Ok(());
+                }
+                let method = unsafe { method_raw.to_string().unwrap_or_default() };
+                if method != "GET" {
+                    return Ok(());
+                }
+
+                let mut uri_raw = PWSTR::null();
+                if unsafe { req.Uri(&mut uri_raw) }.is_err() || uri_raw.is_null() {
+                    return Ok(());
+                }
+                let url = unsafe { uri_raw.to_string().unwrap_or_default() };
+                if !is_cacheable_url(&url) {
+                    return Ok(());
+                }
+
+                let key = fnv1a64(&url);
+                spawn_background_refresh(url.clone(), key);
+
+                // Fast path: serve from preloaded RAM cache (0ms, zero disk I/O)
+                let cached = mem_cache()
+                    .read()
+                    .ok()
+                    .and_then(|m| m.get(&key).cloned())
+                    .or_else(|| {
+                        let dir = cache_dir();
+                        let bytes = std::fs::read(dir.join(format!("{key:016x}.bin"))).ok()?;
+                        if bytes.is_empty() {
+                            return None;
+                        }
+                        let ct = std::fs::read_to_string(dir.join(format!("{key:016x}.ct")))
+                            .unwrap_or_else(|_| guess_content_type(&url).to_string());
+                        Some((bytes, ct))
+                    });
+
+                let Some((bytes, ct)) = cached else {
+                    return Ok(());
+                };
+
+                let headers = HSTRING::from(format!(
+                    "Content-Type: {ct}\r\nCache-Control: public, max-age=31536000, immutable\r\nAccess-Control-Allow-Origin: *"
+                ));
+                let ok_reason = HSTRING::from("OK");
+
+                unsafe {
+                    let Some(stream) = SHCreateMemStream(Some(&bytes)) else {
+                        return Ok(());
+                    };
+                    if let Ok(resp) = env.CreateWebResourceResponse(
+                        &stream,
+                        200,
+                        PCWSTR(ok_reason.as_ptr()),
+                        PCWSTR(headers.as_ptr()),
+                    ) {
+                        let _ = args.SetResponse(&resp);
+                    }
+                }
+                Ok(())
+            },
+        ));
+
+        let mut token = std::mem::MaybeUninit::zeroed();
+        unsafe {
+            let _ = core.add_WebResourceRequested(&handler, token.as_mut_ptr());
+        }
+    }
+}
+
+pub fn preload() {
+    #[cfg(target_os = "windows")]
+    imp::preload();
+}
+
+pub fn install(webview: &wry::WebView) {
+    #[cfg(target_os = "windows")]
+    imp::install(webview);
+}

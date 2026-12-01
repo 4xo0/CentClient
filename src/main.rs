@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod cache;
 mod config;
 
 use clap::Parser;
@@ -63,8 +64,20 @@ fn build_init_script(cfg: &CentConfig, args: &Args) -> String {
 
 #[cfg(target_os = "windows")]
 fn build_browser_args(cfg: &CentConfig) -> String {
-    let mut args: Vec<&str> = Vec::new();
-    let mut disabled: Vec<&str> = Vec::new();
+    let mut args: Vec<&str> = vec![
+        "--disable-extensions",
+        "--disable-sync",
+        "--disable-default-apps",
+        "--disable-component-update",
+        "--disable-domain-reliability",
+        "--no-first-run",
+    ];
+    let mut disabled: Vec<&str> = vec![
+        "msSmartScreenProtection",
+        "Translate",
+        "OptimizationHints",
+        "AutofillServerCommunication",
+    ];
 
     args.push(match cfg.angle_backend.as_str() {
         "d3d11on12" => "--use-angle=d3d11on12",
@@ -111,6 +124,7 @@ fn set_timer_1ms() {
 }
 
 fn main() -> anyhow::Result<()> {
+    cache::preload();
     let args = Args::parse();
     let mut cfg = CentConfig::load();
     if args.fullscreen {
@@ -136,7 +150,7 @@ fn main() -> anyhow::Result<()> {
     let init_script = build_init_script(&cfg, &args);
 
     let mut builder = WebViewBuilder::with_web_context(&mut web_context)
-        .with_url(&args.url)
+        .with_html("")
         .with_devtools(cfg!(debug_assertions) || args.devtools)
         .with_initialization_script(&init_script)
         .with_ipc_handler(move |req: wry::http::Request<String>| {
@@ -166,6 +180,8 @@ fn main() -> anyhow::Result<()> {
     }
 
     let webview = builder.build(&window)?;
+    cache::install(&webview);
+    webview.load_url(&args.url)?;
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;

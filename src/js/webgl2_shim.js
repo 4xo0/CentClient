@@ -55,6 +55,12 @@
     return (ri | (gi << 8) | (bi << 16) | (ai << 24)) >>> 0;
   }
 
+  function packUV(u, v) {
+    const ui = u <= 0 ? 0 : u >= 1 ? 65535 : Math.round(u * 65535);
+    const vi = v <= 0 ? 0 : v >= 1 ? 65535 : Math.round(v * 65535);
+    return (ui | (vi << 16)) >>> 0;
+  }
+
   function hexDigit(c) {
     if (c >= 48 && c <= 57) return c - 48;
     if (c >= 97 && c <= 102) return c - 87;
@@ -159,8 +165,10 @@
     }
   }
 
-  // Modes: 0 fill circle, 1 stroke circle, 2 fill rect, 3 stroke rect, 4 line, 5 radial-grad circle
-  const SDF_VS = `#version 300 es
+  // Unified uber-shader:
+  //   0 fill circle, 1 stroke circle, 2 fill rect, 3 stroke rect,
+  //   4 line segment, 5 radial-grad circle, 6 textured quad (16-slot uTex)
+  const UBER_VS = `#version 300 es
   precision highp float;
 
   layout(location = 0) in vec2 aCorner;
@@ -178,58 +186,73 @@
   out vec2 vAngles;
   out vec4 vColor;
   out vec4 vColor2;
+  flat out int vSlot;
 
   void main() {
     float mode = aAux.x;
-    float scaleX = length(aMat.xy);
-    float scaleY = length(aMat.zw);
-    float invScale = 1.0 / max(0.5 * (scaleX + scaleY), 0.001);
-    float aa = 1.15 * invScale;
-
-    vec2 localPos;
     vec2 worldPos;
+    vSlot = 0;
 
-    if (mode < 1.5 || mode > 4.5) {
-      float r = aGeom.z;
-      float lw = aGeom.w;
-      float pad = (mode > 0.5 && mode < 1.5 ? lw * 0.5 : 0.0) + aa * 1.5;
-      float extent = r + pad;
-      vLocal = aCorner * extent;
-      localPos = aGeom.xy + vLocal;
+    if (mode > 5.5) {
+      vec2 t = aCorner * 0.5 + 0.5;
+      vec2 localPos = aGeom.xy + t * aGeom.zw;
       worldPos = vec2(
         aMat.x * localPos.x + aMat.z * localPos.y + aTrans.x,
         aMat.y * localPos.x + aMat.w * localPos.y + aTrans.y
       );
-      vParams = vec4(r, mode > 4.5 ? aAux.y : lw * 0.5, mode, aa);
-      vAngles = aAux.zw;
-    } else if (mode < 3.5) {
-      float hw = aGeom.z;
-      float hh = aGeom.w;
-      float lw = aAux.y;
-      float pad = (mode > 2.5 ? lw * 0.5 : 0.0) + aa;
-      vLocal = aCorner * vec2(hw + pad, hh + pad);
-      localPos = aGeom.xy + vLocal;
-      worldPos = vec2(
-        aMat.x * localPos.x + aMat.z * localPos.y + aTrans.x,
-        aMat.y * localPos.x + aMat.w * localPos.y + aTrans.y
-      );
-      vParams = vec4(hw, mode > 2.5 ? lw * 0.5 : hh, mode, aa);
-      vAngles = vec2(hh, 0.0);
-    } else {
-      vec2 p0 = aGeom.xy;
-      vec2 p1 = aGeom.zw;
-      vec2 d = p1 - p0;
-      float len = length(d);
-      vec2 dir = len > 1e-4 ? d / len : vec2(1.0, 0.0);
-      vec2 perp = vec2(-dir.y, dir.x);
-      float halfW = aAux.y * 0.5;
-      float pad = halfW + 1.15;
-      vec2 mid = 0.5 * (p0 + p1);
-      float halfLen = 0.5 * len;
-      vLocal = vec2(aCorner.x * (halfLen + pad), aCorner.y * pad);
-      worldPos = mid + dir * vLocal.x + perp * vLocal.y;
-      vParams = vec4(halfLen, halfW, mode, 1.15);
+      vec2 uv0 = vec2(aColor.x * 255.0 + aColor.y * 65280.0, aColor.z * 255.0 + aColor.w * 65280.0) / 65535.0;
+      vec2 uv1 = vec2(aColor2.x * 255.0 + aColor2.y * 65280.0, aColor2.z * 255.0 + aColor2.w * 65280.0) / 65535.0;
+      vLocal = mix(uv0, uv1, t);
+      vParams = vec4(aAux.y, 0.0, mode, 0.0);
       vAngles = vec2(0.0);
+      vSlot = int(aAux.z + 0.5);
+    } else {
+      float scaleX = length(aMat.xy);
+      float scaleY = length(aMat.zw);
+      float invScale = 1.0 / max(0.5 * (scaleX + scaleY), 0.001);
+      float aa = 1.15 * invScale;
+
+      if (mode < 1.5 || mode > 4.5) {
+        float r = aGeom.z;
+        float lw = aGeom.w;
+        float pad = (mode > 0.5 && mode < 1.5 ? lw * 0.5 : 0.0) + aa * 1.5;
+        vLocal = aCorner * (r + pad);
+        vec2 localPos = aGeom.xy + vLocal;
+        worldPos = vec2(
+          aMat.x * localPos.x + aMat.z * localPos.y + aTrans.x,
+          aMat.y * localPos.x + aMat.w * localPos.y + aTrans.y
+        );
+        vParams = vec4(r, mode > 4.5 ? aAux.y : lw * 0.5, mode, aa);
+        vAngles = aAux.zw;
+      } else if (mode < 3.5) {
+        float hw = aGeom.z;
+        float hh = aGeom.w;
+        float lw = aAux.y;
+        float pad = (mode > 2.5 ? lw * 0.5 : 0.0) + aa;
+        vLocal = aCorner * vec2(hw + pad, hh + pad);
+        vec2 localPos = aGeom.xy + vLocal;
+        worldPos = vec2(
+          aMat.x * localPos.x + aMat.z * localPos.y + aTrans.x,
+          aMat.y * localPos.x + aMat.w * localPos.y + aTrans.y
+        );
+        vParams = vec4(hw, mode > 2.5 ? lw * 0.5 : hh, mode, aa);
+        vAngles = vec2(hh, 0.0);
+      } else {
+        vec2 p0 = aGeom.xy;
+        vec2 p1 = aGeom.zw;
+        vec2 d = p1 - p0;
+        float len = length(d);
+        vec2 dir = len > 1e-4 ? d / len : vec2(1.0, 0.0);
+        vec2 perp = vec2(-dir.y, dir.x);
+        float halfW = aAux.y * 0.5;
+        float pad = halfW + 1.15;
+        vec2 mid = 0.5 * (p0 + p1);
+        float halfLen = 0.5 * len;
+        vLocal = vec2(aCorner.x * (halfLen + pad), aCorner.y * pad);
+        worldPos = mid + dir * vLocal.x + perp * vLocal.y;
+        vParams = vec4(halfLen, halfW, mode, 1.15);
+        vAngles = vec2(0.0);
+      }
     }
 
     vec2 clip = (worldPos / uViewport) * 2.0 - 1.0;
@@ -238,7 +261,7 @@
     vColor2 = aColor2;
   }`;
 
-  const SDF_FS = `#version 300 es
+  const UBER_FS = `#version 300 es
   precision highp float;
 
   in vec2 vLocal;
@@ -246,11 +269,38 @@
   in vec2 vAngles;
   in vec4 vColor;
   in vec4 vColor2;
+  flat in int vSlot;
+
+  uniform sampler2D uTex[16];
 
   out vec4 outColor;
 
   void main() {
     float mode = vParams.z;
+    if (mode > 5.5) {
+      vec4 texel;
+      switch (vSlot) {
+        case 0:  texel = texture(uTex[0], vLocal); break;
+        case 1:  texel = texture(uTex[1], vLocal); break;
+        case 2:  texel = texture(uTex[2], vLocal); break;
+        case 3:  texel = texture(uTex[3], vLocal); break;
+        case 4:  texel = texture(uTex[4], vLocal); break;
+        case 5:  texel = texture(uTex[5], vLocal); break;
+        case 6:  texel = texture(uTex[6], vLocal); break;
+        case 7:  texel = texture(uTex[7], vLocal); break;
+        case 8:  texel = texture(uTex[8], vLocal); break;
+        case 9:  texel = texture(uTex[9], vLocal); break;
+        case 10: texel = texture(uTex[10], vLocal); break;
+        case 11: texel = texture(uTex[11], vLocal); break;
+        case 12: texel = texture(uTex[12], vLocal); break;
+        case 13: texel = texture(uTex[13], vLocal); break;
+        case 14: texel = texture(uTex[14], vLocal); break;
+        default: texel = texture(uTex[15], vLocal); break;
+      }
+      outColor = texel * vParams.x;
+      return;
+    }
+
     float aa = vParams.w;
     float cov = 0.0;
     vec4 col = vColor;
@@ -317,69 +367,6 @@
     outColor = vec4(vColor.rgb * vColor.a, vColor.a);
   }`;
 
-  const TEX_VS = `#version 300 es
-  precision highp float;
-
-  layout(location = 0) in vec2 aCorner;
-  layout(location = 1) in vec4 aDst;
-  layout(location = 2) in vec4 aUV;
-  layout(location = 3) in vec4 aMat;
-  layout(location = 4) in vec2 aTrans;
-  layout(location = 5) in vec2 aAlphaSlot;
-
-  uniform vec2 uViewport;
-
-  out vec2 vUV;
-  out float vAlpha;
-  flat out int vSlot;
-
-  void main() {
-    vec2 localPos = aDst.xy + aCorner * aDst.zw;
-    vec2 worldPos = vec2(
-      aMat.x * localPos.x + aMat.z * localPos.y + aTrans.x,
-      aMat.y * localPos.x + aMat.w * localPos.y + aTrans.y
-    );
-    vec2 clip = (worldPos / uViewport) * 2.0 - 1.0;
-    gl_Position = vec4(clip.x, -clip.y, 0.0, 1.0);
-    vUV = mix(aUV.xy, aUV.zw, aCorner);
-    vAlpha = aAlphaSlot.x;
-    vSlot = int(aAlphaSlot.y + 0.5);
-  }`;
-
-  const TEX_FS = `#version 300 es
-  precision highp float;
-
-  in vec2 vUV;
-  in float vAlpha;
-  flat in int vSlot;
-
-  uniform sampler2D uTex[16];
-
-  out vec4 outColor;
-
-  void main() {
-    vec4 texel;
-    switch (vSlot) {
-      case 0:  texel = texture(uTex[0], vUV); break;
-      case 1:  texel = texture(uTex[1], vUV); break;
-      case 2:  texel = texture(uTex[2], vUV); break;
-      case 3:  texel = texture(uTex[3], vUV); break;
-      case 4:  texel = texture(uTex[4], vUV); break;
-      case 5:  texel = texture(uTex[5], vUV); break;
-      case 6:  texel = texture(uTex[6], vUV); break;
-      case 7:  texel = texture(uTex[7], vUV); break;
-      case 8:  texel = texture(uTex[8], vUV); break;
-      case 9:  texel = texture(uTex[9], vUV); break;
-      case 10: texel = texture(uTex[10], vUV); break;
-      case 11: texel = texture(uTex[11], vUV); break;
-      case 12: texel = texture(uTex[12], vUV); break;
-      case 13: texel = texture(uTex[13], vUV); break;
-      case 14: texel = texture(uTex[14], vUV); break;
-      default: texel = texture(uTex[15], vUV); break;
-    }
-    outColor = texel * vAlpha;
-  }`;
-
   function compileShader(gl, type, src) {
     const sh = gl.createShader(type);
     gl.shaderSource(sh, src);
@@ -422,24 +409,20 @@
     });
     if (!gl) return null;
 
-    const sdfProg = createProgram(gl, SDF_VS, SDF_FS);
-    const sdfViewportLoc = gl.getUniformLocation(sdfProg, "uViewport");
+    const uberProg = createProgram(gl, UBER_VS, UBER_FS);
+    const uberViewportLoc = gl.getUniformLocation(uberProg, "uViewport");
+    gl.useProgram(uberProg);
+    const texUnits = new Int32Array(16);
+    for (let i = 0; i < 16; i++) texUnits[i] = i;
+    gl.uniform1iv(gl.getUniformLocation(uberProg, "uTex"), texUnits);
 
     const polyProg = createProgram(gl, POLY_VS, POLY_FS);
     const polyViewportLoc = gl.getUniformLocation(polyProg, "uViewport");
 
-    const texProg = createProgram(gl, TEX_VS, TEX_FS);
-    const texViewportLoc = gl.getUniformLocation(texProg, "uViewport");
-    gl.useProgram(texProg);
-    const texUnits = new Int32Array(16);
-    for (let i = 0; i < 16; i++) texUnits[i] = i;
-    gl.uniform1iv(gl.getUniformLocation(texProg, "uTex"), texUnits);
-
-    let curProg = texProg;
+    let curProg = uberProg;
     let curVao = null;
-    let sdfVpW = 0, sdfVpH = 0;
+    let uberVpW = 0, uberVpH = 0;
     let polyVpW = 0, polyVpH = 0;
-    let texVpW = 0, texVpH = 0;
 
     function bindProgramVao(prog, vao) {
       if (curProg !== prog) {
@@ -452,44 +435,46 @@
       }
     }
 
-    const MAX_SDF = 16384;
-    const SDF_STRIDE_F32 = 16;
-    const SDF_STRIDE_BYTES = SDF_STRIDE_F32 * 4;
-    const sdfBufRaw = new ArrayBuffer(MAX_SDF * SDF_STRIDE_BYTES);
-    const sdfF32 = new Float32Array(sdfBufRaw);
-    const sdfU32 = new Uint32Array(sdfBufRaw);
-    let sdfCount = 0;
+    const MAX_INST = 16384;
+    const INST_STRIDE_F32 = 16;
+    const INST_STRIDE_BYTES = INST_STRIDE_F32 * 4;
+    const instBufRaw = new ArrayBuffer(MAX_INST * INST_STRIDE_BYTES);
+    const instF32 = new Float32Array(instBufRaw);
+    const instU32 = new Uint32Array(instBufRaw);
+    let instCount = 0;
+    const activeTextures = new Array(16);
+    let activeTexCount = 0;
 
-    const sdfVao = gl.createVertexArray();
-    gl.bindVertexArray(sdfVao);
+    const uberVao = gl.createVertexArray();
+    gl.bindVertexArray(uberVao);
 
-    const sdfQuadVbo = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, sdfQuadVbo);
+    const quadVbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, quadVbo);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
 
-    const sdfInstVbo = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, sdfInstVbo);
-    gl.bufferData(gl.ARRAY_BUFFER, sdfBufRaw.byteLength, gl.STREAM_DRAW);
+    const instVbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, instVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, instBufRaw.byteLength, gl.STREAM_DRAW);
 
     gl.enableVertexAttribArray(1);
-    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, SDF_STRIDE_BYTES, 0);
+    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, INST_STRIDE_BYTES, 0);
     gl.vertexAttribDivisor(1, 1);
     gl.enableVertexAttribArray(2);
-    gl.vertexAttribPointer(2, 4, gl.FLOAT, false, SDF_STRIDE_BYTES, 16);
+    gl.vertexAttribPointer(2, 4, gl.FLOAT, false, INST_STRIDE_BYTES, 16);
     gl.vertexAttribDivisor(2, 1);
     gl.enableVertexAttribArray(3);
-    gl.vertexAttribPointer(3, 2, gl.FLOAT, false, SDF_STRIDE_BYTES, 32);
+    gl.vertexAttribPointer(3, 2, gl.FLOAT, false, INST_STRIDE_BYTES, 32);
     gl.vertexAttribDivisor(3, 1);
     gl.enableVertexAttribArray(4);
-    gl.vertexAttribPointer(4, 4, gl.FLOAT, false, SDF_STRIDE_BYTES, 40);
+    gl.vertexAttribPointer(4, 4, gl.FLOAT, false, INST_STRIDE_BYTES, 40);
     gl.vertexAttribDivisor(4, 1);
     gl.enableVertexAttribArray(5);
-    gl.vertexAttribPointer(5, 4, gl.UNSIGNED_BYTE, true, SDF_STRIDE_BYTES, 56);
+    gl.vertexAttribPointer(5, 4, gl.UNSIGNED_BYTE, true, INST_STRIDE_BYTES, 56);
     gl.vertexAttribDivisor(5, 1);
     gl.enableVertexAttribArray(6);
-    gl.vertexAttribPointer(6, 4, gl.UNSIGNED_BYTE, true, SDF_STRIDE_BYTES, 60);
+    gl.vertexAttribPointer(6, 4, gl.UNSIGNED_BYTE, true, INST_STRIDE_BYTES, 60);
     gl.vertexAttribDivisor(6, 1);
 
     const MAX_POLY_VERTS = 24576;
@@ -510,43 +495,6 @@
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, POLY_STRIDE_BYTES, 0);
     gl.enableVertexAttribArray(1);
     gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, POLY_STRIDE_BYTES, 8);
-
-    const MAX_TEX = 4096;
-    const TEX_STRIDE_F32 = 16;
-    const TEX_STRIDE_BYTES = TEX_STRIDE_F32 * 4;
-    const texF32 = new Float32Array(MAX_TEX * TEX_STRIDE_F32);
-    let texCount = 0;
-    const activeTextures = new Array(16);
-    let activeTexCount = 0;
-
-    const texVao = gl.createVertexArray();
-    gl.bindVertexArray(texVao);
-
-    const texQuadVbo = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, texQuadVbo);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-
-    const texInstVbo = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, texInstVbo);
-    gl.bufferData(gl.ARRAY_BUFFER, texF32.byteLength, gl.STREAM_DRAW);
-
-    gl.enableVertexAttribArray(1);
-    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, TEX_STRIDE_BYTES, 0);
-    gl.vertexAttribDivisor(1, 1);
-    gl.enableVertexAttribArray(2);
-    gl.vertexAttribPointer(2, 4, gl.FLOAT, false, TEX_STRIDE_BYTES, 16);
-    gl.vertexAttribDivisor(2, 1);
-    gl.enableVertexAttribArray(3);
-    gl.vertexAttribPointer(3, 4, gl.FLOAT, false, TEX_STRIDE_BYTES, 32);
-    gl.vertexAttribDivisor(3, 1);
-    gl.enableVertexAttribArray(4);
-    gl.vertexAttribPointer(4, 2, gl.FLOAT, false, TEX_STRIDE_BYTES, 48);
-    gl.vertexAttribDivisor(4, 1);
-    gl.enableVertexAttribArray(5);
-    gl.vertexAttribPointer(5, 2, gl.FLOAT, false, TEX_STRIDE_BYTES, 56);
-    gl.vertexAttribDivisor(5, 1);
 
     gl.bindVertexArray(null);
 
@@ -588,7 +536,6 @@
 
       let entry = texCache.get(src);
       const isCanvas = src instanceof HTMLCanvasElement;
-      // Non-2D canvases (e.g. glLighting's WebGL canvas) bypass the 2D dirty hook.
       const isWebGLCanvas = isCanvas && !src.__centIs2D;
       const dirtyVer = isCanvas ? src.__centDirty | 0 : 0;
 
@@ -603,8 +550,7 @@
         entry = { tex, w, h, ver: dirtyVer };
         texCache.set(src, entry);
       } else if (isWebGLCanvas || (isCanvas && (entry.ver !== dirtyVer || entry.w !== w || entry.h !== h))) {
-        // Flush pending quads referencing the previous contents (e.g. shared tint canvas `pu`).
-        if (texCount > 0 && isTexQueued(entry.tex)) flushTex();
+        if (instCount > 0 && isTexQueued(entry.tex)) flushUber();
         gl.bindTexture(gl.TEXTURE_2D, entry.tex);
         if (entry.w !== w || entry.h !== h) {
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
@@ -618,7 +564,6 @@
       return entry;
     }
 
-    // Grow-only scratch canvas avoids Skia backing-store reallocs on every new text string.
     const ATLAS_SIZE = 1024;
     const glyphCanvas = document.createElement("canvas");
     glyphCanvas.width = 512;
@@ -669,7 +614,7 @@
         atlasRowH = 0;
       }
       if (atlasY + th + 2 > ATLAS_SIZE) {
-        if (texCount > 0 && isTexQueued(atlasTex)) flushTex();
+        if (instCount > 0 && isTexQueued(atlasTex)) flushUber();
         resetAtlas();
       }
 
@@ -701,10 +646,8 @@
       gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
 
       const entry = {
-        u0: gx / ATLAS_SIZE,
-        v0: gy / ATLAS_SIZE,
-        u1: (gx + tw) / ATLAS_SIZE,
-        v1: (gy + th) / ATLAS_SIZE,
+        uv0: packUV(gx / ATLAS_SIZE, gy / ATLAS_SIZE),
+        uv1: packUV((gx + tw) / ATLAS_SIZE, (gy + th) / ATLAS_SIZE),
         w: tw,
         h: th,
         pad,
@@ -717,7 +660,6 @@
       return entry;
     }
 
-    // Grow-only fallback canvas + texture for rare curves/shadows/linear gradients.
     const fbCanvas = document.createElement("canvas");
     fbCanvas.width = 256;
     fbCanvas.height = 256;
@@ -765,21 +707,25 @@
       });
     }
 
-    function flushSdf() {
-      if (sdfCount === 0) return;
+    function flushUber() {
+      if (instCount === 0) return;
       syncViewport();
-      bindProgramVao(sdfProg, sdfVao);
-      if (sdfVpW !== lastW || sdfVpH !== lastH) {
-        gl.uniform2f(sdfViewportLoc, lastW, lastH);
-        sdfVpW = lastW;
-        sdfVpH = lastH;
+      bindProgramVao(uberProg, uberVao);
+      if (uberVpW !== lastW || uberVpH !== lastH) {
+        gl.uniform2f(uberViewportLoc, lastW, lastH);
+        uberVpW = lastW;
+        uberVpH = lastH;
       }
-      gl.bindBuffer(gl.ARRAY_BUFFER, sdfInstVbo);
-      gl.bufferData(gl.ARRAY_BUFFER, sdfF32.subarray(0, sdfCount * SDF_STRIDE_F32), gl.STREAM_DRAW);
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, sdfCount);
+      for (let i = 0; i < activeTexCount; i++) {
+        gl.activeTexture(gl.TEXTURE0 + i);
+        gl.bindTexture(gl.TEXTURE_2D, activeTextures[i]);
+      }
+      gl.bindBuffer(gl.ARRAY_BUFFER, instVbo);
+      gl.bufferData(gl.ARRAY_BUFFER, instF32.subarray(0, instCount * INST_STRIDE_F32), gl.STREAM_DRAW);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, instCount);
       frameDrawCalls++;
-      frameSdf += sdfCount;
-      sdfCount = 0;
+      instCount = 0;
+      activeTexCount = 0;
     }
 
     function flushPoly() {
@@ -799,36 +745,12 @@
       polyVertCount = 0;
     }
 
-    function flushTex() {
-      if (texCount === 0 || activeTexCount === 0) return;
-      syncViewport();
-      bindProgramVao(texProg, texVao);
-      if (texVpW !== lastW || texVpH !== lastH) {
-        gl.uniform2f(texViewportLoc, lastW, lastH);
-        texVpW = lastW;
-        texVpH = lastH;
-      }
-      for (let i = 0; i < activeTexCount; i++) {
-        gl.activeTexture(gl.TEXTURE0 + i);
-        gl.bindTexture(gl.TEXTURE_2D, activeTextures[i]);
-      }
-      gl.bindBuffer(gl.ARRAY_BUFFER, texInstVbo);
-      gl.bufferData(gl.ARRAY_BUFFER, texF32.subarray(0, texCount * TEX_STRIDE_F32), gl.STREAM_DRAW);
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, texCount);
-      frameDrawCalls++;
-      frameTex += texCount;
-      texCount = 0;
-      activeTexCount = 0;
-    }
-
     function flushAll() {
-      if (sdfCount > 0) flushSdf();
+      if (instCount > 0) flushUber();
       if (polyVertCount > 0) flushPoly();
-      if (texCount > 0) flushTex();
     }
 
     function pushSdf(g0, g1, g2, g3, m0, m1, m2, m3, tx, ty, mode, param, a0, a1, col1, col2) {
-      // Axis-aligned viewport AABB cull
       if (m1 === 0 && m2 === 0 && lastW > 0) {
         if (mode < 1.5 || mode > 4.5) {
           const sx = m0 * g0 + tx;
@@ -846,42 +768,30 @@
       }
 
       if (polyVertCount > 0) flushPoly();
-      if (texCount > 0) flushTex();
-      if (sdfCount >= MAX_SDF) flushSdf();
-      const o = sdfCount * SDF_STRIDE_F32;
-      sdfF32[o] = g0;
-      sdfF32[o + 1] = g1;
-      sdfF32[o + 2] = g2;
-      sdfF32[o + 3] = g3;
-      sdfF32[o + 4] = m0;
-      sdfF32[o + 5] = m1;
-      sdfF32[o + 6] = m2;
-      sdfF32[o + 7] = m3;
-      sdfF32[o + 8] = tx;
-      sdfF32[o + 9] = ty;
-      sdfF32[o + 10] = mode;
-      sdfF32[o + 11] = param;
-      sdfF32[o + 12] = a0;
-      sdfF32[o + 13] = a1;
-      sdfU32[o + 14] = col1;
-      sdfU32[o + 15] = col2;
-      sdfCount++;
+      if (instCount >= MAX_INST) flushUber();
+      const o = instCount * INST_STRIDE_F32;
+      instF32[o] = g0;
+      instF32[o + 1] = g1;
+      instF32[o + 2] = g2;
+      instF32[o + 3] = g3;
+      instF32[o + 4] = m0;
+      instF32[o + 5] = m1;
+      instF32[o + 6] = m2;
+      instF32[o + 7] = m3;
+      instF32[o + 8] = tx;
+      instF32[o + 9] = ty;
+      instF32[o + 10] = mode;
+      instF32[o + 11] = param;
+      instF32[o + 12] = a0;
+      instF32[o + 13] = a1;
+      instU32[o + 14] = col1;
+      instU32[o + 15] = col2;
+      instCount++;
+      frameSdf++;
       scheduleEndOfFrameFlush();
     }
 
-    function pushTri(x0, y0, x1, y1, x2, y2, colU32) {
-      if (sdfCount > 0) flushSdf();
-      if (texCount > 0) flushTex();
-      if (polyVertCount + 3 > MAX_POLY_VERTS) flushPoly();
-      const o = polyVertCount * POLY_STRIDE_F32;
-      polyF32[o] = x0; polyF32[o + 1] = y0; polyU32[o + 2] = colU32;
-      polyF32[o + 3] = x1; polyF32[o + 4] = y1; polyU32[o + 5] = colU32;
-      polyF32[o + 6] = x2; polyF32[o + 7] = y2; polyU32[o + 8] = colU32;
-      polyVertCount += 3;
-      scheduleEndOfFrameFlush();
-    }
-
-    function pushTex(tex, dx, dy, dw, dh, u0, v0, u1, v1, m0, m1, m2, m3, tx, ty, alpha) {
+    function pushTexPacked(tex, dx, dy, dw, dh, uv0Packed, uv1Packed, m0, m1, m2, m3, tx, ty, alpha) {
       if (m1 === 0 && m2 === 0 && lastW > 0) {
         const x0 = m0 * dx + tx;
         const x1 = m0 * (dx + dw) + tx;
@@ -892,7 +802,6 @@
         }
       }
 
-      if (sdfCount > 0) flushSdf();
       if (polyVertCount > 0) flushPoly();
       let slot = -1;
       for (let i = 0; i < activeTexCount; i++) {
@@ -902,33 +811,46 @@
         }
       }
       if (slot === -1) {
-        if (activeTexCount >= 16 || texCount >= MAX_TEX) flushTex();
+        if (activeTexCount >= 16 || instCount >= MAX_INST) flushUber();
         slot = activeTexCount;
         activeTextures[activeTexCount++] = tex;
-      } else if (texCount >= MAX_TEX) {
-        flushTex();
+      } else if (instCount >= MAX_INST) {
+        flushUber();
         slot = 0;
         activeTextures[0] = tex;
         activeTexCount = 1;
       }
-      const o = texCount * TEX_STRIDE_F32;
-      texF32[o] = dx;
-      texF32[o + 1] = dy;
-      texF32[o + 2] = dw;
-      texF32[o + 3] = dh;
-      texF32[o + 4] = u0;
-      texF32[o + 5] = v0;
-      texF32[o + 6] = u1;
-      texF32[o + 7] = v1;
-      texF32[o + 8] = m0;
-      texF32[o + 9] = m1;
-      texF32[o + 10] = m2;
-      texF32[o + 11] = m3;
-      texF32[o + 12] = tx;
-      texF32[o + 13] = ty;
-      texF32[o + 14] = alpha;
-      texF32[o + 15] = slot;
-      texCount++;
+
+      const o = instCount * INST_STRIDE_F32;
+      instF32[o] = dx;
+      instF32[o + 1] = dy;
+      instF32[o + 2] = dw;
+      instF32[o + 3] = dh;
+      instF32[o + 4] = m0;
+      instF32[o + 5] = m1;
+      instF32[o + 6] = m2;
+      instF32[o + 7] = m3;
+      instF32[o + 8] = tx;
+      instF32[o + 9] = ty;
+      instF32[o + 10] = 6;
+      instF32[o + 11] = alpha;
+      instF32[o + 12] = slot;
+      instF32[o + 13] = 0;
+      instU32[o + 14] = uv0Packed;
+      instU32[o + 15] = uv1Packed;
+      instCount++;
+      frameTex++;
+      scheduleEndOfFrameFlush();
+    }
+
+    function pushTri(x0, y0, x1, y1, x2, y2, colU32) {
+      if (instCount > 0) flushUber();
+      if (polyVertCount + 3 > MAX_POLY_VERTS) flushPoly();
+      const o = polyVertCount * POLY_STRIDE_F32;
+      polyF32[o] = x0; polyF32[o + 1] = y0; polyU32[o + 2] = colU32;
+      polyF32[o + 3] = x1; polyF32[o + 4] = y1; polyU32[o + 5] = colU32;
+      polyF32[o + 6] = x2; polyF32[o + 7] = y2; polyU32[o + 8] = colU32;
+      polyVertCount += 3;
       scheduleEndOfFrameFlush();
     }
 
@@ -994,7 +916,6 @@
       }
     }
 
-    // pathKind: 0 empty, 1 single arc, 2 single rect, 3 poly/complex
     let pathKind = 0;
     let arcX = 0, arcY = 0, arcR = 0, arcStart = 0, arcSweep = 6.2831853;
     let rectX = 0, rectY = 0, rectW = 0, rectH = 0;
@@ -1117,8 +1038,8 @@
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, bw, bh, gl.RGBA, gl.UNSIGNED_BYTE, fbCanvas);
       gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
 
-      pushTex(fbTex, bx, by, bw, bh, 0, 0, bw / fbTexW, bh / fbTexH, 1, 0, 0, 1, 0, 0, 1);
-      flushTex();
+      pushTexPacked(fbTex, bx, by, bw, bh, 0, packUV(bw / fbTexW, bh / fbTexH), 1, 0, 0, 1, 0, 0, 1);
+      flushUber();
       frameFb++;
     }
 
@@ -1218,7 +1139,7 @@
           const g = _charGlyphs[i];
           if (!g) continue;
           if (str.charCodeAt(i) !== 32) {
-            pushTex(atlasTex, curX - g.pad, baseY - g.pad - g.ascent, g.w, g.h, g.u0, g.v0, g.u1, g.v1, m0, m1, m2, m3, tx, ty, globalAlpha);
+            pushTexPacked(atlasTex, curX - g.pad, baseY - g.pad - g.ascent, g.w, g.h, g.uv0, g.uv1, m0, m1, m2, m3, tx, ty, globalAlpha);
           }
           curX += g.advW;
         }
@@ -1234,7 +1155,7 @@
       if (textBaseline === "middle") oy += (g.ascent - g.descent) * 0.5;
       else if (textBaseline === "top" || textBaseline === "hanging") oy += g.ascent;
       else if (textBaseline === "bottom" || textBaseline === "ideographic") oy -= g.descent;
-      pushTex(atlasTex, ox, oy, g.w, g.h, g.u0, g.v0, g.u1, g.v1, m0, m1, m2, m3, tx, ty, globalAlpha);
+      pushTexPacked(atlasTex, ox, oy, g.w, g.h, g.uv0, g.uv1, m0, m1, m2, m3, tx, ty, globalAlpha);
     }
 
     const ctx = {
@@ -1408,9 +1329,8 @@
           w >= canvas.width && h >= canvas.height &&
           m0 === 1 && m3 === 1 && m1 === 0 && m2 === 0 && tx === 0 && ty === 0
         ) {
-          sdfCount = 0;
+          instCount = 0;
           polyVertCount = 0;
-          texCount = 0;
           activeTexCount = 0;
           frameDrawCalls = 0;
           frameSdf = 0;
@@ -1631,7 +1551,12 @@
         }
         if (dw === 0 || dh === 0 || sw === 0 || sh === 0) return;
 
-        pushTex(entry.tex, dx, dy, dw, dh, sx / entry.w, sy / entry.h, (sx + sw) / entry.w, (sy + sh) / entry.h, m0, m1, m2, m3, tx, ty, globalAlpha);
+        pushTexPacked(
+          entry.tex, dx, dy, dw, dh,
+          packUV(sx / entry.w, sy / entry.h),
+          packUV((sx + sw) / entry.w, (sy + sh) / entry.h),
+          m0, m1, m2, m3, tx, ty, globalAlpha
+        );
       },
 
       fillText(text, x, y) {
