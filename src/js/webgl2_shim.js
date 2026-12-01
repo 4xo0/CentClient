@@ -475,6 +475,20 @@
       }
     }
 
+    const boundTex = new Array(16).fill(null);
+    let boundUnit = 0;
+    function bindTexUnit(unit, tex) {
+      if (boundTex[unit] === tex) return;
+      if (boundUnit !== unit) {
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        boundUnit = unit;
+      }
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      boundTex[unit] = tex;
+    }
+
+    canvas.addEventListener("webglcontextlost", (e) => e.preventDefault(), false);
+
     const MAX_INST = 16384;
     const INST_STRIDE_F32 = 16;
     const INST_STRIDE_BYTES = INST_STRIDE_F32 * 4;
@@ -485,7 +499,6 @@
     const activeTextures = new Array(16);
     let activeTexCount = 0;
 
-    // 4-buffer VBO/VAO ring avoids per-flush D3D11 ID3D11Buffer reallocs and driver stalls.
     const RING_LEN = 4;
     const quadVbo = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, quadVbo);
@@ -592,32 +605,39 @@
     }
 
     function getSourceTexture(src) {
-      if (src instanceof HTMLImageElement && (!src.complete || src.naturalWidth === 0)) {
-        return null;
-      }
-      const w = src.naturalWidth || src.videoWidth || src.width || 0;
-      const h = src.naturalHeight || src.videoHeight || src.height || 0;
-      if (w <= 0 || h <= 0) return null;
-
       let entry = texCache.get(src);
-      const isCanvas = src instanceof HTMLCanvasElement;
-      const isWebGLCanvas = isCanvas && !src.__centIs2D;
-      const dirtyVer = isCanvas ? src.__centDirty | 0 : 0;
+      if (entry && !entry.isCanvas) return entry;
 
       if (!entry) {
+        if (src instanceof HTMLImageElement && (!src.complete || src.naturalWidth === 0)) {
+          return null;
+        }
+        const w = src.naturalWidth || src.videoWidth || src.width || 0;
+        const h = src.naturalHeight || src.videoHeight || src.height || 0;
+        if (w <= 0 || h <= 0) return null;
+        const isCanvas = src instanceof HTMLCanvasElement;
+        const isWebGL = isCanvas && !src.__centIs2D;
+        const dirtyVer = isCanvas ? src.__centDirty | 0 : 0;
         const tex = gl.createTexture();
-        gl.bindTexture(gl.TEXTURE_2D, tex);
+        bindTexUnit(0, tex);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
-        entry = { tex, w, h, ver: dirtyVer };
+        entry = { tex, w, h, ver: dirtyVer, isCanvas, isWebGL };
         texCache.set(src, entry);
         if (texFinalizer) texFinalizer.register(src, tex);
-      } else if (isWebGLCanvas || (isCanvas && (entry.ver !== dirtyVer || entry.w !== w || entry.h !== h))) {
+        return entry;
+      }
+
+      const w = src.width | 0;
+      const h = src.height | 0;
+      if (w <= 0 || h <= 0) return null;
+      const dirtyVer = src.__centDirty | 0;
+      if (entry.isWebGL || entry.ver !== dirtyVer || entry.w !== w || entry.h !== h) {
         if (instCount > 0 && isTexQueued(entry.tex)) flushUber();
-        gl.bindTexture(gl.TEXTURE_2D, entry.tex);
+        bindTexUnit(0, entry.tex);
         if (entry.w !== w || entry.h !== h) {
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
           entry.w = w;
@@ -637,7 +657,7 @@
     const glyphCtx = origGetContext.call(glyphCanvas, "2d");
 
     const atlasTex = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, atlasTex);
+    bindTexUnit(0, atlasTex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -660,7 +680,7 @@
       atlasX = 2;
       atlasY = 2;
       atlasRowH = 0;
-      gl.bindTexture(gl.TEXTURE_2D, atlasTex);
+      bindTexUnit(0, atlasTex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, ATLAS_SIZE, ATLAS_SIZE, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     }
 
@@ -725,7 +745,7 @@
         glyphCtx.fillText(text, pad, pad + ascent);
       }
 
-      gl.bindTexture(gl.TEXTURE_2D, atlasTex);
+      bindTexUnit(0, atlasTex);
       gl.pixelStorei(gl.UNPACK_ROW_LENGTH, glyphCanvas.width);
       gl.texSubImage2D(gl.TEXTURE_2D, 0, gx, gy, tw, th, gl.RGBA, gl.UNSIGNED_BYTE, glyphCanvas);
       gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
@@ -750,7 +770,7 @@
     fbCanvas.height = 256;
     const fbCtx = origGetContext.call(fbCanvas, "2d");
     const fbTex = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, fbTex);
+    bindTexUnit(0, fbTex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -806,11 +826,10 @@
         uberVpH = lastH;
       }
       for (let i = 0; i < activeTexCount; i++) {
-        gl.activeTexture(gl.TEXTURE0 + i);
-        gl.bindTexture(gl.TEXTURE_2D, activeTextures[i]);
+        bindTexUnit(i, activeTextures[i]);
       }
       gl.bindBuffer(gl.ARRAY_BUFFER, instVbos[r]);
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, instF32.subarray(0, instCount * INST_STRIDE_F32));
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, instF32, 0, instCount * INST_STRIDE_F32);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, instCount);
       frameDrawCalls++;
       instCount = 0;
@@ -829,7 +848,7 @@
         polyVpH = lastH;
       }
       gl.bindBuffer(gl.ARRAY_BUFFER, polyVbos[r]);
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, polyF32.subarray(0, polyVertCount * POLY_STRIDE_F32));
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, polyF32, 0, polyVertCount * POLY_STRIDE_F32);
       gl.drawArrays(gl.TRIANGLES, 0, polyVertCount);
       frameDrawCalls++;
       framePolyTris += (polyVertCount / 3) | 0;
@@ -843,13 +862,13 @@
 
     function pushSdf(g0, g1, g2, g3, m0, m1, m2, m3, tx, ty, mode, param, a0, a1, col1, col2) {
       if (m1 === 0 && m2 === 0 && lastW > 0) {
-        if (mode < 1.5 || mode > 4.5) {
+        if (mode < 1.5 || mode === 5) {
           const sx = m0 * g0 + tx;
           const sy = m3 * g1 + ty;
           const s = m0 > m3 ? (m0 < 0 ? -m0 : m0) : (m3 < 0 ? -m3 : m3);
           const sr = g2 * s + (mode === 1 ? g3 * s : 0) + 2;
           if (sx + sr < 0 || sx - sr > lastW || sy + sr < 0 || sy - sr > lastH) return;
-        } else if (mode < 3.5) {
+        } else if (mode < 3.5 || mode === 8) {
           const sx = m0 * g0 + tx;
           const sy = m3 * g1 + ty;
           const shw = g2 * (m0 < 0 ? -m0 : m0) + (mode === 3 ? param : 0) + 2;
@@ -1172,7 +1191,7 @@
 
       drawFn(fbCtx);
 
-      gl.bindTexture(gl.TEXTURE_2D, fbTex);
+      bindTexUnit(0, fbTex);
       if (fbTexW < bw || fbTexH < bh) {
         fbTexW = Math.max(fbTexW, fbCanvas.width);
         fbTexH = Math.max(fbTexH, fbCanvas.height);
