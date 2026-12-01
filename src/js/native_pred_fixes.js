@@ -54,7 +54,8 @@
     const s = gameState;
     if (!canFlush(s) || !s.mouseDown || s.usingGamepad) return;
     const now = performance.now();
-    if (now - lastMouseFlush < 8) return;
+    const tickMs = s.serverTickRate > 0 ? 1000 / s.serverTickRate : 16.67;
+    if (now - lastMouseFlush < tickMs) return;
 
     if (!canvasEl || !canvasEl.isConnected) canvasEl = document.getElementById("canvas");
     const cam = rendererRef?.camera;
