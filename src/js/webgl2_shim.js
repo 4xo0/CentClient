@@ -986,6 +986,7 @@
     let pathKind = 0;
     let arcX = 0, arcY = 0, arcR = 0, arcStart = 0, arcSweep = 6.2831853;
     let rectX = 0, rectY = 0, rectW = 0, rectH = 0;
+    let pathCurX = 0, pathCurY = 0;
     const pathOps = [];
     let pathHasCurves = false;
 
@@ -1480,11 +1481,13 @@
 
       moveTo(x, y) {
         upgradeToComplex();
+        pathCurX = x; pathCurY = y;
         pathOps.push(0, x, y);
       },
 
       lineTo(x, y) {
         upgradeToComplex();
+        pathCurX = x; pathCurY = y;
         pathOps.push(1, x, y);
       },
 
@@ -1494,14 +1497,29 @@
 
       quadraticCurveTo(cpx, cpy, x, y) {
         upgradeToComplex();
-        pathOps.push(5, cpx, cpy, x, y);
-        pathHasCurves = true;
+        const x0 = pathCurX, y0 = pathCurY;
+        const steps = Math.abs(x - x0) + Math.abs(y - y0) < 6 ? 2 : 5;
+        for (let s = 1; s <= steps; s++) {
+          const t = s / steps, mt = 1 - t;
+          pathOps.push(1, mt * mt * x0 + 2 * mt * t * cpx + t * t * x, mt * mt * y0 + 2 * mt * t * cpy + t * t * y);
+        }
+        pathCurX = x; pathCurY = y;
       },
 
       bezierCurveTo(cp1x, cp1y, cp2x, cp2y, x, y) {
         upgradeToComplex();
-        pathOps.push(6, cp1x, cp1y, cp2x, cp2y, x, y);
-        pathHasCurves = true;
+        const x0 = pathCurX, y0 = pathCurY;
+        const steps = 8;
+        for (let s = 1; s <= steps; s++) {
+          const t = s / steps, mt = 1 - t;
+          const mt2 = mt * mt, t2 = t * t;
+          pathOps.push(
+            1,
+            mt2 * mt * x0 + 3 * mt2 * t * cp1x + 3 * mt * t2 * cp2x + t2 * t * x,
+            mt2 * mt * y0 + 3 * mt2 * t * cp1y + 3 * mt * t2 * cp2y + t2 * t * y
+          );
+        }
+        pathCurX = x; pathCurY = y;
       },
 
       fill() {
