@@ -308,10 +308,40 @@ mod imp {
             changed = true;
         }
 
+        // Phase-aligned 30Hz mouse-steer send: when steady-state mouse steering, delay send by
+        // `(tickMs - ((ping + 4) % tickMs))` so the packet lands ~4ms before the server's next tick
+        // instead of sitting in the server buffer. Key/chat/settings/stop changes still flush at 0ms.
         const OLD_ONPAYLOAD_PROC: &str = "nu.update(this.gameState,this.renderer.camera),a=window.performance.now(),this.gameState.processInputs(),Zb.markFrame()";
-        const NEW_ONPAYLOAD_PROC: &str = "nu.update(this.gameState,this.renderer.camera),a=window.performance.now(),window.__CC_IN_PAYLOAD=!0,this.gameState.processInputs(),window.__CC_IN_PAYLOAD=!1,Zb.markFrame()";
+        const PREV_ONPAYLOAD_PROC: &str = "nu.update(this.gameState,this.renderer.camera),a=window.performance.now(),window.__CC_IN_PAYLOAD=!0,this.gameState.processInputs(),window.__CC_IN_PAYLOAD=!1,Zb.markFrame()";
+        const NEW_ONPAYLOAD_PROC: &str = "nu.update(this.gameState,this.renderer.camera),a=window.performance.now(),clearTimeout(this._ccPhaseTimer),this._ccPhaseTimer=0,(()=>{const g=this.gameState,r=this.renderer.camera,p=g.serverTickRate>0?1e3/g.serverTickRate:33.33,pg=vg.getPing()||0,d=pg>0?(p-(pg+4)%p)%p:0,urgent=g.keys.difference(g.previousKeys).length>0||g.chatMessages.length>0||null!==g.settingsInput||null!==g.modToolsAction||null!==g.modToolsRequest||g.blockedUsernames.length>0||g.unblockedUsernames.length>0||null===g.mouseDown;if(!urgent&&d>=3&&d<p-6){this._ccPhaseTimer=setTimeout(()=>{this._ccPhaseTimer=0;if(g.disconnected||g.initial)return;nu.updateMouseDirection(g,r),window.__CC_IN_PAYLOAD=!0,g.processInputs(),window.__CC_IN_PAYLOAD=!1},Math.round(d))}else{window.__CC_IN_PAYLOAD=!0,g.processInputs(),window.__CC_IN_PAYLOAD=!1}})(),Zb.markFrame()";
         if s.contains(OLD_ONPAYLOAD_PROC) {
             s = s.replacen(OLD_ONPAYLOAD_PROC, NEW_ONPAYLOAD_PROC, 1);
+            changed = true;
+        } else if s.contains(PREV_ONPAYLOAD_PROC) {
+            s = s.replacen(PREV_ONPAYLOAD_PROC, NEW_ONPAYLOAD_PROC, 1);
+            changed = true;
+        }
+
+        // Cache `canvas.getBoundingClientRect()` in `nu.onMouseMove` (invalidate on resize) and avoid `{}` alloc.
+        const OLD_MM_RECT: &str = "onMouseMove(e){const t=this.canvas.getBoundingClientRect();let r={};r.x=window.innerWidth/this.canvas.width,r.y=window.innerHeight/this.canvas.height,r=r.x<r.y?r.x:r.y;";
+        const NEW_MM_RECT: &str = "onMouseMove(e){this._ccRectResize||(this._ccRectResize=!0,window.addEventListener(\"resize\",()=>{this._ccRect=null},{passive:!0}));const t=this._ccRect||(this._ccRect=this.canvas.getBoundingClientRect()),_rx=window.innerWidth/this.canvas.width,_ry=window.innerHeight/this.canvas.height,r=_rx<_ry?_rx:_ry;";
+        if s.contains(OLD_MM_RECT) {
+            s = s.replacen(OLD_MM_RECT, NEW_MM_RECT, 1);
+            changed = true;
+        }
+
+        // Listen to `pointerrawupdate` on canvas for uncoalesced 1000Hz raw hardware mouse input.
+        const OLD_ADD_MM: &str = "this.canvas.addEventListener(\"mousemove\",a),";
+        const NEW_ADD_MM: &str = "this.canvas.addEventListener(\"mousemove\",a),\"onpointerrawupdate\"in window&&this.canvas.addEventListener(\"pointerrawupdate\",a,{passive:!0}),";
+        if s.contains(OLD_ADD_MM) {
+            s = s.replacen(OLD_ADD_MM, NEW_ADD_MM, 1);
+            changed = true;
+        }
+
+        const OLD_REM_MM: &str = "this.canvas.removeEventListener(\"mousemove\",a),";
+        const NEW_REM_MM: &str = "this.canvas.removeEventListener(\"mousemove\",a),\"onpointerrawupdate\"in window&&this.canvas.removeEventListener(\"pointerrawupdate\",a),";
+        if s.contains(OLD_REM_MM) {
+            s = s.replacen(OLD_REM_MM, NEW_REM_MM, 1);
             changed = true;
         }
 

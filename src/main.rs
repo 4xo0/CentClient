@@ -128,6 +128,47 @@ fn set_timer_1ms(enable: bool) {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn boost_process_priority() {
+    #[repr(C)]
+    struct ProcessPowerThrottlingState {
+        version: u32,
+        control_mask: u32,
+        state_mask: u32,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn SetPriorityClass(h_process: isize, dw_priority_class: u32) -> i32;
+        fn SetProcessInformation(
+            h_process: isize,
+            process_information_class: u32,
+            process_information: *const ProcessPowerThrottlingState,
+            process_information_size: u32,
+        ) -> i32;
+    }
+    const HIGH_PRIORITY_CLASS: u32 = 0x0000_0080;
+    const PROCESS_POWER_THROTTLING: u32 = 4;
+    const POWER_THROTTLING_CURRENT_VERSION: u32 = 1;
+    // Clear EcoQoS (bit 0) and IGNORE_TIMER_RESOLUTION (bit 2) so Win11 honors 1ms timers.
+    const MASK: u32 = 0x1 | 0x4;
+    unsafe {
+        let proc = GetCurrentProcess();
+        let _ = SetPriorityClass(proc, HIGH_PRIORITY_CLASS);
+        let state = ProcessPowerThrottlingState {
+            version: POWER_THROTTLING_CURRENT_VERSION,
+            control_mask: MASK,
+            state_mask: 0,
+        };
+        let _ = SetProcessInformation(
+            proc,
+            PROCESS_POWER_THROTTLING,
+            &state,
+            std::mem::size_of::<ProcessPowerThrottlingState>() as u32,
+        );
+    }
+}
+
 fn main() -> anyhow::Result<()> {
     cache::preload();
     let args = Args::parse();
@@ -137,7 +178,10 @@ fn main() -> anyhow::Result<()> {
     }
 
     #[cfg(target_os = "windows")]
-    set_timer_1ms(true);
+    {
+        boost_process_priority();
+        set_timer_1ms(true);
+    }
 
     let event_loop = EventLoopBuilder::<CentEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();

@@ -46,10 +46,9 @@
     #cc-hud{position:fixed;top:8px;left:8px;z-index:999998;pointer-events:none;
       font:11px/1.35 Consolas,ui-monospace,monospace;color:#d4d4d8;
       background:rgba(9,9,11,.78);border:1px solid #27272a;padding:4px 7px;white-space:pre}
-    #cc-loader{position:fixed;inset:0;z-index:999990;background:#222222;display:flex;
-      flex-direction:column;gap:12px;align-items:center;justify-content:center;pointer-events:none;
-      opacity:0;visibility:hidden;transition:opacity .12s ease,visibility .12s ease}
-    #cc-loader.on{opacity:1;visibility:visible}
+    #cc-loader{position:fixed;inset:0;z-index:999990;background:#222222;display:none;
+      flex-direction:column;gap:12px;align-items:center;justify-content:center;pointer-events:none}
+    #cc-loader.on{display:flex}
     #cc-loader i{width:28px;height:28px;border:2px solid rgba(255,255,255,.14);
       border-top-color:rgba(255,255,255,.78);border-radius:50%;animation:cc-spin .7s linear infinite}
     #cc-loader span{font:12px Consolas,ui-monospace,monospace;color:rgba(255,255,255,.55);letter-spacing:.4px}
