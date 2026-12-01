@@ -25,54 +25,82 @@
     });
   }
 
-  // Flush keyboard & active mouse input changes immediately instead of waiting for next packet.
   let gameState = null;
+  let rendererRef = null;
+  let canvasEl = null;
   let keyFlushPending = false;
-  let mouseFlushPending = false;
+  let lastMouseFlush = 0;
 
-  function scheduleKeyFlush() {
+  function canFlush(s) {
+    return Boolean(s && !s.disconnected && !s.initial && s.self?.entity);
+  }
+
+  function scheduleInputFlush() {
     if (keyFlushPending || !gameState) return;
     keyFlushPending = true;
     queueMicrotask(() => {
       keyFlushPending = false;
       const s = gameState;
-      if (!s || s.disconnected || s.initial || !s.self?.entity) return;
-      if (!s.keys || !s.previousKeys || typeof s.keys.difference !== "function") return;
-      if (s.keys.difference(s.previousKeys).length > 0) {
-        try { s.processInputs(); } catch (_) {}
+      if (!canFlush(s)) return;
+      if (s.keys && s.previousKeys && typeof s.keys.difference === "function") {
+        if (s.keys.difference(s.previousKeys).length > 0 || s.mouseDown || s.hadMouseDown) {
+          try { s.processInputs(); } catch (_) {}
+        }
       }
     });
   }
 
-  function scheduleMouseFlush() {
-    if (mouseFlushPending || !gameState || !gameState.mouseDown) return;
-    mouseFlushPending = true;
-    requestAnimationFrame(() => {
-      mouseFlushPending = false;
-      const s = gameState;
-      if (!s || s.disconnected || s.initial || !s.mouseDown || !s.self?.entity) return;
-      try { s.processInputs(); } catch (_) {}
-    });
+  function onMouseMove(ev) {
+    const s = gameState;
+    if (!canFlush(s) || !s.mouseDown || s.usingGamepad) return;
+    const now = performance.now();
+    if (now - lastMouseFlush < 8) return;
+
+    if (!canvasEl || !canvasEl.isConnected) canvasEl = document.getElementById("canvas");
+    const cam = rendererRef?.camera;
+    const scale = cam && typeof cam.getScale === "function" ? cam.getScale() : 1;
+    if (canvasEl && scale > 0) {
+      const rect = canvasEl.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const cx = ((ev.clientX - rect.left) * (canvasEl.width / rect.width)) - canvasEl.width * 0.5;
+        const cy = ((ev.clientY - rect.top) * (canvasEl.height / rect.height)) - canvasEl.height * 0.5;
+        const nx = Math.round(cx / scale);
+        const ny = Math.round(cy / scale);
+        if (nx === s.mouseDown.x && ny === s.mouseDown.y) return;
+        s.mouseDown = { x: nx, y: ny };
+      }
+    }
+
+    lastMouseFlush = now;
+    try { s.processInputs(); } catch (_) {}
   }
 
   watch("xpBar", (o) => typeof o.processInputs === "function", (o) => {
     gameState = o;
   });
-  window.addEventListener("keydown", scheduleKeyFlush, false);
-  window.addEventListener("keyup", scheduleKeyFlush, false);
-  window.addEventListener("mousemove", scheduleMouseFlush, { passive: true });
+  window.addEventListener("keydown", scheduleInputFlush, false);
+  window.addEventListener("keyup", scheduleInputFlush, false);
+  window.addEventListener("mousedown", scheduleInputFlush, false);
+  window.addEventListener("mouseup", scheduleInputFlush, false);
+  window.addEventListener("mousemove", onMouseMove, { passive: true });
 
-  // Keep renderCanvas() running every rAF instead of skipping between packets.
+  // Eliminate per-frame `this.renderCanvas.bind(this)` closure allocs and keep render unlocked.
   watch("lastRenderedPacket", (o) => typeof o.renderCanvas === "function", (o) => {
     if (o.__ccUnlock) return;
     o.__ccUnlock = true;
-    const loop = () => {
-      if (!o.gameState || (!o.gameState.disconnected && !o.gameState.initial)) {
-        o.lastRenderedPacket = -1;
+    if (o.renderer) rendererRef = o.renderer;
+
+    const origRender = o.renderCanvas;
+    const wrapped = function () {
+      if (!rendererRef && this.renderer) rendererRef = this.renderer;
+      if (!this.gameState || (!this.gameState.disconnected && !this.gameState.initial)) {
+        this.lastRenderedPacket = -1;
       }
-      requestAnimationFrame(loop);
+      return origRender.call(this);
     };
-    requestAnimationFrame(loop);
+    const bound = wrapped.bind(o);
+    wrapped.bind = () => bound;
+    o.renderCanvas = wrapped;
   });
 
   // Patch native Entity.predict: when rAF lands on the exact ms of packet arrival (i === 0),
