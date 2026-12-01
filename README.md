@@ -1,4 +1,4 @@
-# TightClient
+# CentClient
 
 Small Windows desktop client for [evades.io](https://evades.io) (`tao` + `wry`).
 
@@ -10,7 +10,7 @@ Small Windows desktop client for [evades.io](https://evades.io) (`tao` + `wry`).
 
 ```powershell
 cargo build --release
-.\target\release\tight-client.exe
+.\target\release\cent-client.exe
 ```
 
 Flags: `--url <URL>`, `--fullscreen`, `--no-webgl2`, `--no-pred-fixes`, `--devtools`.
@@ -22,7 +22,7 @@ Real in-game map walkthrough (`F8` recorder):
 | Client | Avg FPS | 1% Low | Avg Frame | p99 Frame | Max Frame | Draw Calls |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Browser (Canvas2D, 75Hz VSync) | 75.0 | 74.1 | 13.34 ms | 13.50 ms | 13.6 ms | - |
-| TightClient (WebGL2-SDF, uncapped) | 2518.1 | 909.1 | 0.40 ms | 1.10 ms | 6.0 ms | 20.5 |
+| CentClient (WebGL2-SDF, uncapped) | 2518.1 | 909.1 | 0.40 ms | 1.10 ms | 6.0 ms | 20.5 |
 
 ## License
 

@@ -1,5 +1,5 @@
 [package]
-name = "tight-client"
+name = "cent-client"
 version = "0.1.0"
 edition = "2024"
 description = "Minimal Evades.io desktop client with a WebGL2 Canvas2D shim"

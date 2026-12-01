@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
-pub struct TightConfig {
+pub struct CentConfig {
     pub angle_backend: String,
     pub uncapped_fps: bool,
     pub raw_mouse_events: bool,
@@ -14,7 +14,7 @@ pub struct TightConfig {
     pub fullscreen: bool,
 }
 
-impl Default for TightConfig {
+impl Default for CentConfig {
     fn default() -> Self {
         Self {
             angle_backend: "d3d11".to_string(),
@@ -29,12 +29,12 @@ impl Default for TightConfig {
     }
 }
 
-impl TightConfig {
+impl CentConfig {
     pub fn app_data_dir() -> PathBuf {
         std::env::var("LOCALAPPDATA")
             .map(PathBuf::from)
             .unwrap_or_else(|_| PathBuf::from("."))
-            .join("TightClient")
+            .join("CentClient")
     }
 
     pub fn config_path() -> PathBuf {

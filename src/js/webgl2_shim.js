@@ -1,8 +1,8 @@
 (() => {
   "use strict";
 
-  const cfg = window.__TIGHT_CONFIG || {};
-  const stats = (window.__TIGHT_GL_STATS = {
+  const cfg = window.__CENT_CONFIG || {};
+  const stats = (window.__CENT_GL_STATS = {
     active: false,
     drawCalls: 0,
     sdfInstances: 0,
@@ -37,8 +37,8 @@
     dirtyProto[name] = function () {
       const c = this.canvas;
       if (c) {
-        c.__tightIs2D = true;
-        c.__tightDirty = (c.__tightDirty | 0) + 1;
+        c.__centIs2D = true;
+        c.__centDirty = (c.__centDirty | 0) + 1;
       }
       return orig.apply(this, arguments);
     };
@@ -132,7 +132,7 @@
     return ((packed & 0x00ffffff) | (newA << 24)) >>> 0;
   }
 
-  class TightGradient {
+  class CentGradient {
     constructor(kind, args, fbCtx) {
       this._kind = kind;
       this._args = args;
@@ -587,8 +587,8 @@
       let entry = texCache.get(src);
       const isCanvas = src instanceof HTMLCanvasElement;
       // Non-2D canvases (e.g. glLighting's WebGL canvas) bypass the 2D dirty hook.
-      const isWebGLCanvas = isCanvas && !src.__tightIs2D;
-      const dirtyVer = isCanvas ? src.__tightDirty | 0 : 0;
+      const isWebGLCanvas = isCanvas && !src.__centIs2D;
+      const dirtyVer = isCanvas ? src.__centDirty | 0 : 0;
 
       if (!entry) {
         const tex = gl.createTexture();
@@ -1087,8 +1087,8 @@
       fbCtx.clearRect(0, 0, bw, bh);
 
       fbCtx.setTransform(m0, m1, m2, m3, tx - bx, ty - by);
-      fbCtx.fillStyle = fillStyle instanceof TightGradient ? fillStyle.getNative() : fillStyle;
-      fbCtx.strokeStyle = strokeStyle instanceof TightGradient ? strokeStyle.getNative() : strokeStyle;
+      fbCtx.fillStyle = fillStyle instanceof CentGradient ? fillStyle.getNative() : fillStyle;
+      fbCtx.strokeStyle = strokeStyle instanceof CentGradient ? strokeStyle.getNative() : strokeStyle;
       fbCtx.lineWidth = lineWidth;
       fbCtx.globalAlpha = globalAlpha;
       fbCtx.font = font;
@@ -1190,7 +1190,7 @@
           fillGrad = null;
           fillIsComplex = false;
           fillU32 = parseColor(v);
-        } else if (v instanceof TightGradient) {
+        } else if (v instanceof CentGradient) {
           fillGrad = v;
           fillIsComplex = true;
         } else {
@@ -1628,11 +1628,11 @@
       },
 
       createLinearGradient(x0, y0, x1, y1) {
-        return new TightGradient("linear", [x0, y0, x1, y1], fbCtx);
+        return new CentGradient("linear", [x0, y0, x1, y1], fbCtx);
       },
 
       createRadialGradient(x0, y0, r0, x1, y1, r1) {
-        return new TightGradient("radial", [x0, y0, r0, x1, y1, r1], fbCtx);
+        return new CentGradient("radial", [x0, y0, r0, x1, y1, r1], fbCtx);
       },
 
       createPattern(img, rep) {
@@ -1654,15 +1654,15 @@
 
   HTMLCanvasElement.prototype.getContext = function (type, attrs) {
     if (type === "2d" && this.id === "canvas") {
-      if (this.__tightCtx) return this.__tightCtx;
+      if (this.__centCtx) return this.__centCtx;
       try {
         const shim = createWebGL2Context2D(this);
         if (shim) {
-          this.__tightCtx = shim;
+          this.__centCtx = shim;
           return shim;
         }
       } catch (err) {
-        console.warn("[tight] webgl2 shim failed:", err);
+        console.warn("[cent] webgl2 shim failed:", err);
       }
     }
     return origGetContext.call(this, type, attrs);

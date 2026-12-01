@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const cfg = window.__TIGHT_CONFIG || {};
+  const cfg = window.__CENT_CONFIG || {};
   if (cfg.pred_fixes === false) return;
 
   function watch(prop, accept, onCapture) {
@@ -64,8 +64,8 @@
 
   // Keep renderCanvas() running every rAF instead of skipping between packets.
   watch("lastRenderedPacket", (o) => typeof o.renderCanvas === "function", (o) => {
-    if (o.__tcUnlock) return;
-    o.__tcUnlock = true;
+    if (o.__ccUnlock) return;
+    o.__ccUnlock = true;
     const loop = () => {
       if (!o.gameState || (!o.gameState.disconnected && !o.gameState.initial)) {
         o.lastRenderedPacket = -1;
@@ -82,8 +82,8 @@
     while (proto && !Object.prototype.hasOwnProperty.call(proto, "predict")) {
       proto = Object.getPrototypeOf(proto);
     }
-    if (!proto || proto.__tcPredPatched) return;
-    proto.__tcPredPatched = true;
+    if (!proto || proto.__ccPredPatched) return;
+    proto.__ccPredPatched = true;
     const origPredict = proto.predict;
     proto.predict = function (state) {
       if (Number.isFinite(this.x) && Number.isFinite(this.y)) {
@@ -100,15 +100,15 @@
   // - Snap on teleports / ability warps / stationary entity warps.
   watch("lastVx", (o) => typeof o.apply === "function" && typeof o.reset === "function", (inst) => {
     const proto = Object.getPrototypeOf(inst);
-    if (!proto || proto.__tcPatched) return;
-    proto.__tcPatched = true;
+    if (!proto || proto.__ccPatched) return;
+    proto.__ccPatched = true;
 
     const origApply = proto.apply;
     const origReset = proto.reset;
 
     proto.reset = function () {
-      this.__tcPrevTx = undefined;
-      this.__tcPrevTy = undefined;
+      this.__ccPrevTx = undefined;
+      this.__ccPrevTy = undefined;
       return origReset.apply(this, arguments);
     };
 
@@ -124,19 +124,19 @@
         const vel = Math.hypot(vx || 0, vy || 0);
         const speed = Math.max(vel, Number.isFinite(minSpeed) ? minSpeed : 0, 1);
 
-        if (Number.isFinite(this.__tcPrevTx) && Number.isFinite(this.__tcPrevTy)) {
-          if (Math.hypot(tx - this.__tcPrevTx, ty - this.__tcPrevTy) > Math.max(speed * 3.5, 32)) {
+        if (Number.isFinite(this.__ccPrevTx) && Number.isFinite(this.__ccPrevTy)) {
+          if (Math.hypot(tx - this.__ccPrevTx, ty - this.__ccPrevTy) > Math.max(speed * 3.5, 32)) {
             this.dispX = tx;
             this.dispY = ty;
             this.lastVx = vx || 0;
             this.lastVy = vy || 0;
-            this.__tcPrevTx = tx;
-            this.__tcPrevTy = ty;
+            this.__ccPrevTx = tx;
+            this.__ccPrevTy = ty;
             return { x: tx, y: ty };
           }
         }
-        this.__tcPrevTx = tx;
-        this.__tcPrevTy = ty;
+        this.__ccPrevTx = tx;
+        this.__ccPrevTy = ty;
 
         if (vel < 0.05 && Number.isFinite(this.dispX) && Number.isFinite(this.dispY)) {
           if (Math.hypot(tx - this.dispX, ty - this.dispY) > Math.max((minSpeed || 0) * 2, 16)) {

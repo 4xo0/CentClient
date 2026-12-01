@@ -3,7 +3,7 @@
 mod config;
 
 use clap::Parser;
-use config::TightConfig;
+use config::CentConfig;
 use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
@@ -17,12 +17,12 @@ const JS_PRED_FIXES: &str = include_str!("js/native_pred_fixes.js");
 const JS_HUD: &str = include_str!("js/hud.js");
 
 #[derive(Debug)]
-enum TightEvent {
+enum CentEvent {
     SetFullscreen(bool),
 }
 
 #[derive(Parser, Debug)]
-#[command(author, version, about = "TightClient")]
+#[command(author, version, about = "CentClient")]
 struct Args {
     #[arg(long, default_value = "https://evades.io")]
     url: String,
@@ -40,7 +40,7 @@ struct Args {
     devtools: bool,
 }
 
-fn build_init_script(cfg: &TightConfig, args: &Args) -> String {
+fn build_init_script(cfg: &CentConfig, args: &Args) -> String {
     let cfg_json = serde_json::to_string(cfg).unwrap_or_else(|_| "{}".to_string());
     let no_gl = args.no_webgl2;
     let no_pf = args.no_pred_fixes;
@@ -49,12 +49,12 @@ fn build_init_script(cfg: &TightConfig, args: &Args) -> String {
         "(() => {{\n\
            const c = {cfg_json};\n\
            try {{\n\
-             const ov = JSON.parse(localStorage.getItem('tight_config_override') || 'null');\n\
+             const ov = JSON.parse(localStorage.getItem('cent_config_override') || 'null');\n\
              if (ov && typeof ov === 'object') Object.assign(c, ov);\n\
            }} catch (_) {{}}\n\
            if ({no_gl}) c.webgl2_shim = false;\n\
            if ({no_pf}) c.pred_fixes = false;\n\
-           window.__TIGHT_CONFIG = c;\n\
+           window.__CENT_CONFIG = c;\n\
          }})();\n"
     );
 
@@ -62,7 +62,7 @@ fn build_init_script(cfg: &TightConfig, args: &Args) -> String {
 }
 
 #[cfg(target_os = "windows")]
-fn build_browser_args(cfg: &TightConfig) -> String {
+fn build_browser_args(cfg: &CentConfig) -> String {
     let mut args: Vec<&str> = Vec::new();
     let mut disabled: Vec<&str> = Vec::new();
 
@@ -112,7 +112,7 @@ fn set_timer_1ms() {
 
 fn main() -> anyhow::Result<()> {
     let args = Args::parse();
-    let mut cfg = TightConfig::load();
+    let mut cfg = CentConfig::load();
     if args.fullscreen {
         cfg.fullscreen = true;
     }
@@ -120,16 +120,16 @@ fn main() -> anyhow::Result<()> {
     #[cfg(target_os = "windows")]
     set_timer_1ms();
 
-    let event_loop = EventLoopBuilder::<TightEvent>::with_user_event().build();
+    let event_loop = EventLoopBuilder::<CentEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
     let window = WindowBuilder::new()
-        .with_title(format!("TightClient {}", env!("CARGO_PKG_VERSION")))
+        .with_title(format!("CentClient {}", env!("CARGO_PKG_VERSION")))
         .with_inner_size(LogicalSize::new(1280.0, 720.0))
         .with_fullscreen(cfg.fullscreen.then_some(Fullscreen::Borderless(None)))
         .build(&event_loop)?;
 
-    let user_data = TightConfig::app_data_dir().join("UserData");
+    let user_data = CentConfig::app_data_dir().join("UserData");
     std::fs::create_dir_all(&user_data)?;
     let mut web_context = wry::WebContext::new(Some(user_data));
 
@@ -146,14 +146,14 @@ fn main() -> anyhow::Result<()> {
             match val.get("action").and_then(|v| v.as_str()) {
                 Some("save_config") => {
                     if let Some(cfg_val) = val.get("config")
-                        && let Ok(new_cfg) = serde_json::from_value::<TightConfig>(cfg_val.clone())
+                        && let Ok(new_cfg) = serde_json::from_value::<CentConfig>(cfg_val.clone())
                     {
                         let _ = new_cfg.save();
                     }
                 }
                 Some("set_fullscreen") => {
                     let fs = val.get("value").and_then(|v| v.as_bool()).unwrap_or(false);
-                    let _ = proxy.send_event(TightEvent::SetFullscreen(fs));
+                    let _ = proxy.send_event(CentEvent::SetFullscreen(fs));
                 }
                 _ => {}
             }
@@ -176,7 +176,7 @@ fn main() -> anyhow::Result<()> {
                 event: WindowEvent::CloseRequested,
                 ..
             } => *control_flow = ControlFlow::Exit,
-            Event::UserEvent(TightEvent::SetFullscreen(fs)) => {
+            Event::UserEvent(CentEvent::SetFullscreen(fs)) => {
                 window.set_fullscreen(fs.then_some(Fullscreen::Borderless(None)));
             }
             _ => {}
