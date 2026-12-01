@@ -487,6 +487,17 @@
       boundTex[unit] = tex;
     }
 
+    function bindTexUpload(tex) {
+      if (boundUnit !== 0) {
+        gl.activeTexture(gl.TEXTURE0);
+        boundUnit = 0;
+      }
+      if (boundTex[0] !== tex) {
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        boundTex[0] = tex;
+      }
+    }
+
     canvas.addEventListener("webglcontextlost", (e) => e.preventDefault(), false);
 
     const MAX_INST = 16384;
@@ -619,7 +630,7 @@
         const isWebGL = isCanvas && !src.__centIs2D;
         const dirtyVer = isCanvas ? src.__centDirty | 0 : 0;
         const tex = gl.createTexture();
-        bindTexUnit(0, tex);
+        bindTexUpload(tex);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -637,7 +648,7 @@
       const dirtyVer = src.__centDirty | 0;
       if (entry.isWebGL || entry.ver !== dirtyVer || entry.w !== w || entry.h !== h) {
         if (instCount > 0 && isTexQueued(entry.tex)) flushUber();
-        bindTexUnit(0, entry.tex);
+        bindTexUpload(entry.tex);
         if (entry.w !== w || entry.h !== h) {
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
           entry.w = w;
@@ -657,7 +668,7 @@
     const glyphCtx = origGetContext.call(glyphCanvas, "2d");
 
     const atlasTex = gl.createTexture();
-    bindTexUnit(0, atlasTex);
+    bindTexUpload(atlasTex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -680,7 +691,7 @@
       atlasX = 2;
       atlasY = 2;
       atlasRowH = 0;
-      bindTexUnit(0, atlasTex);
+      bindTexUpload(atlasTex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, ATLAS_SIZE, ATLAS_SIZE, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     }
 
@@ -745,7 +756,7 @@
         glyphCtx.fillText(text, pad, pad + ascent);
       }
 
-      bindTexUnit(0, atlasTex);
+      bindTexUpload(atlasTex);
       gl.pixelStorei(gl.UNPACK_ROW_LENGTH, glyphCanvas.width);
       gl.texSubImage2D(gl.TEXTURE_2D, 0, gx, gy, tw, th, gl.RGBA, gl.UNSIGNED_BYTE, glyphCanvas);
       gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
@@ -770,7 +781,7 @@
     fbCanvas.height = 256;
     const fbCtx = origGetContext.call(fbCanvas, "2d");
     const fbTex = gl.createTexture();
-    bindTexUnit(0, fbTex);
+    bindTexUpload(fbTex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -1191,7 +1202,7 @@
 
       drawFn(fbCtx);
 
-      bindTexUnit(0, fbTex);
+      bindTexUpload(fbTex);
       if (fbTexW < bw || fbTexH < bh) {
         fbTexW = Math.max(fbTexW, fbCanvas.width);
         fbTexH = Math.max(fbTexH, fbCanvas.height);
