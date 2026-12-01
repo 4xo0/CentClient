@@ -121,6 +121,10 @@
           `<label class="cc-row"><span>${label}${tag ? `<small>(${tag})</small>` : ""}</span>` +
           `<input type="checkbox" id="${id}" ${cfg[key] ? "checked" : ""}></label>`
       ).join("") +
+      `<div class="cc-row"><span>fps cap</span>` +
+      `<select id="cc-fpscap"><option value="0">uncapped</option><option value="1000">1000</option>` +
+      `<option value="500">500</option><option value="360">360</option><option value="240">240</option>` +
+      `<option value="144">144</option></select></div>` +
       `<div class="cc-row"><span>angle<small>(restart)</small></span>` +
       `<select id="cc-angle"><option value="d3d11">d3d11</option><option value="d3d11on12">d3d11on12</option>` +
       `<option value="vulkan">vulkan</option><option value="gl">gl</option></select></div>` +
@@ -130,7 +134,13 @@
 
     const noteEl = document.getElementById("cc-note");
     const angleEl = document.getElementById("cc-angle");
+    const capEl = document.getElementById("cc-fpscap");
     angleEl.value = cfg.angle_backend || "d3d11";
+    capEl.value = String(cfg.fps_cap ?? 1000);
+    capEl.onchange = () => {
+      cfg.fps_cap = Number(capEl.value) || 0;
+      saveConfig();
+    };
 
     for (const [id, key, , tag] of TOGGLES) {
       document.getElementById(id).onchange = (e) => {

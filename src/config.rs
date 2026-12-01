@@ -6,6 +6,7 @@ use std::path::PathBuf;
 pub struct CentConfig {
     pub angle_backend: String,
     pub uncapped_fps: bool,
+    pub fps_cap: u32,
     pub raw_mouse_events: bool,
     pub disable_throttling: bool,
     pub webgl2_shim: bool,
@@ -19,6 +20,7 @@ impl Default for CentConfig {
         Self {
             angle_backend: "d3d11".to_string(),
             uncapped_fps: true,
+            fps_cap: 1000,
             raw_mouse_events: true,
             disable_throttling: true,
             webgl2_shim: true,

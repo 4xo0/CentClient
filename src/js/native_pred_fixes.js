@@ -93,6 +93,7 @@
     const origRender = o.renderCanvas;
     let bound;
     let lastLoading = false;
+    let lastFrameMs = 0;
     const wrapped = function () {
       if (!rendererRef && this.renderer) rendererRef = this.renderer;
       const loading = Boolean(!this.state?.selectingHero && this.gameState && !this.gameState.disconnected && this.gameState.initial);
@@ -100,9 +101,14 @@
         lastLoading = loading;
         window.__CENT_SET_LOADING?.(loading);
       }
-      if (typeof window.__CENT_GPU_READY === "function" && !window.__CENT_GPU_READY()) {
-        window.requestAnimationFrame(bound);
-        return;
+      const cap = Number(cfg.fps_cap) || 0;
+      if (cap > 0) {
+        const now = performance.now();
+        if (now - lastFrameMs < 1000 / cap) {
+          window.requestAnimationFrame(bound);
+          return;
+        }
+        lastFrameMs = now;
       }
       if (!this.gameState || (!this.gameState.disconnected && !this.gameState.initial)) {
         this.lastRenderedPacket = -1;
