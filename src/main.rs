@@ -156,7 +156,7 @@ fn main() -> anyhow::Result<()> {
     let init_script = build_init_script(&cfg, &args);
 
     let mut builder = WebViewBuilder::with_web_context(&mut web_context)
-        .with_background_color((0x33, 0x33, 0x33, 255))
+        .with_background_color((0x22, 0x22, 0x22, 255))
         .with_devtools(cfg!(debug_assertions) || args.devtools)
         .with_initialization_script(&init_script)
         .with_ipc_handler(move |req: wry::http::Request<String>| {

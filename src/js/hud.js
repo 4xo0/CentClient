@@ -65,7 +65,7 @@
     #cc-menu button{flex:1;background:#18181b;color:#e4e4e7;border:1px solid #3f3f46;
       padding:5px;font:11px Consolas,monospace;cursor:pointer}
     #cc-menu button:hover{background:#27272a}
-    #cc-loader{position:fixed;inset:0;z-index:999990;background:#333333;display:flex;
+    #cc-loader{position:fixed;inset:0;z-index:999990;background:#222222;display:flex;
       flex-direction:column;gap:12px;align-items:center;justify-content:center;pointer-events:none;
       opacity:0;visibility:hidden;transition:opacity .12s ease,visibility .12s ease}
     #cc-loader.on{opacity:1;visibility:visible}
