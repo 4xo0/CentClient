@@ -105,11 +105,16 @@
         );
       }
     } else if (s.startsWith("rgba(") || s.startsWith("rgb(")) {
-      const inner = s.slice(s.indexOf("(") + 1, s.lastIndexOf(")"));
-      const parts = inner.split(",");
-      if (parts.length >= 3) {
-        const a = parts.length >= 4 ? Math.round(parseFloat(parts[3]) * 255) : 255;
-        packed = packRgba(parseFloat(parts[0]), parseFloat(parts[1]), parseFloat(parts[2]), a);
+      let idx = s.indexOf("(") + 1;
+      const c1 = s.indexOf(",", idx);
+      const c2 = s.indexOf(",", c1 + 1);
+      const c3 = s.indexOf(",", c2 + 1);
+      if (c1 > 0 && c2 > 0) {
+        const r = parseFloat(s.substring(idx, c1));
+        const g = parseFloat(s.substring(c1 + 1, c2));
+        const b = parseFloat(s.substring(c2 + 1, c3 > 0 ? c3 : s.length - 1));
+        const a = c3 > 0 ? Math.round(parseFloat(s.substring(c3 + 1, s.length - 1)) * 255) : 255;
+        packed = packRgba(r, g, b, a);
       }
     } else {
       if (!colorProbeCtx) {
@@ -167,7 +172,8 @@
 
   // Unified uber-shader:
   //   0 fill circle, 1 stroke circle, 2 fill rect, 3 stroke rect,
-  //   4 line segment, 5 radial-grad circle, 6 textured quad, 7 tinted glyph quad
+  //   4 line segment, 5 radial-grad circle, 6 textured quad, 7 tinted glyph quad,
+  //   8 linear-grad rect (aAux.y = dirX, aAux.z = dirY, aAux.w = 1/len)
   const UBER_VS = `#version 300 es
   precision highp float;
 
@@ -193,7 +199,7 @@
     vec2 worldPos;
     vSlot = 0;
 
-    if (mode > 5.5) {
+    if (mode > 5.5 && mode < 7.5) {
       vec2 t = aCorner * 0.5 + 0.5;
       vec2 localPos = aGeom.xy + t * aGeom.zw;
       worldPos = vec2(
@@ -216,6 +222,20 @@
       vec2 clip = (worldPos / uViewport) * 2.0 - 1.0;
       gl_Position = vec4(clip.x, -clip.y, 0.0, 1.0);
       return;
+    } else if (mode > 7.5) {
+      // Linear-gradient filled rect: aAux.yz = gradient unit dir, aAux.w = grad t offset
+      float hw = aGeom.z;
+      float hh = aGeom.w;
+      vec2 localOff = aCorner * vec2(hw, hh);
+      vec2 localPos = aGeom.xy + localOff;
+      worldPos = vec2(
+        aMat.x * localPos.x + aMat.z * localPos.y + aTrans.x,
+        aMat.y * localPos.x + aMat.w * localPos.y + aTrans.y
+      );
+      float gradT = clamp(dot(localOff, aAux.yz) + aAux.w, 0.0, 1.0);
+      vLocal = vec2(gradT, 0.0);
+      vParams = vec4(0.0, 0.0, mode, 0.0);
+      vAngles = vec2(0.0);
     } else {
       float scaleX = length(aMat.xy);
       float scaleY = length(aMat.zw);
@@ -287,6 +307,11 @@
 
   void main() {
     float mode = vParams.z;
+    if (mode > 7.5) {
+      vec4 col = mix(vColor, vColor2, vLocal.x);
+      outColor = vec4(col.rgb * col.a, col.a);
+      return;
+    }
     if (mode > 5.5) {
       vec4 texel;
       switch (vSlot) {
@@ -460,37 +485,49 @@
     const activeTextures = new Array(16);
     let activeTexCount = 0;
 
-    const uberVao = gl.createVertexArray();
-    gl.bindVertexArray(uberVao);
-
+    // 4-buffer VBO/VAO ring avoids per-flush D3D11 ID3D11Buffer reallocs and driver stalls.
+    const RING_LEN = 4;
     const quadVbo = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, quadVbo);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
 
-    const instVbo = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, instVbo);
-    gl.bufferData(gl.ARRAY_BUFFER, instBufRaw.byteLength, gl.STREAM_DRAW);
+    const uberVaos = new Array(RING_LEN);
+    const instVbos = new Array(RING_LEN);
+    let uberRing = 0;
 
-    gl.enableVertexAttribArray(1);
-    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, INST_STRIDE_BYTES, 0);
-    gl.vertexAttribDivisor(1, 1);
-    gl.enableVertexAttribArray(2);
-    gl.vertexAttribPointer(2, 4, gl.FLOAT, false, INST_STRIDE_BYTES, 16);
-    gl.vertexAttribDivisor(2, 1);
-    gl.enableVertexAttribArray(3);
-    gl.vertexAttribPointer(3, 2, gl.FLOAT, false, INST_STRIDE_BYTES, 32);
-    gl.vertexAttribDivisor(3, 1);
-    gl.enableVertexAttribArray(4);
-    gl.vertexAttribPointer(4, 4, gl.FLOAT, false, INST_STRIDE_BYTES, 40);
-    gl.vertexAttribDivisor(4, 1);
-    gl.enableVertexAttribArray(5);
-    gl.vertexAttribPointer(5, 4, gl.UNSIGNED_BYTE, true, INST_STRIDE_BYTES, 56);
-    gl.vertexAttribDivisor(5, 1);
-    gl.enableVertexAttribArray(6);
-    gl.vertexAttribPointer(6, 4, gl.UNSIGNED_BYTE, true, INST_STRIDE_BYTES, 60);
-    gl.vertexAttribDivisor(6, 1);
+    for (let r = 0; r < RING_LEN; r++) {
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, quadVbo);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+      const vbo = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      gl.bufferData(gl.ARRAY_BUFFER, instBufRaw.byteLength, gl.DYNAMIC_DRAW);
+
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 4, gl.FLOAT, false, INST_STRIDE_BYTES, 0);
+      gl.vertexAttribDivisor(1, 1);
+      gl.enableVertexAttribArray(2);
+      gl.vertexAttribPointer(2, 4, gl.FLOAT, false, INST_STRIDE_BYTES, 16);
+      gl.vertexAttribDivisor(2, 1);
+      gl.enableVertexAttribArray(3);
+      gl.vertexAttribPointer(3, 2, gl.FLOAT, false, INST_STRIDE_BYTES, 32);
+      gl.vertexAttribDivisor(3, 1);
+      gl.enableVertexAttribArray(4);
+      gl.vertexAttribPointer(4, 4, gl.FLOAT, false, INST_STRIDE_BYTES, 40);
+      gl.vertexAttribDivisor(4, 1);
+      gl.enableVertexAttribArray(5);
+      gl.vertexAttribPointer(5, 4, gl.UNSIGNED_BYTE, true, INST_STRIDE_BYTES, 56);
+      gl.vertexAttribDivisor(5, 1);
+      gl.enableVertexAttribArray(6);
+      gl.vertexAttribPointer(6, 4, gl.UNSIGNED_BYTE, true, INST_STRIDE_BYTES, 60);
+      gl.vertexAttribDivisor(6, 1);
+
+      uberVaos[r] = vao;
+      instVbos[r] = vbo;
+    }
 
     const MAX_POLY_VERTS = 24576;
     const POLY_STRIDE_F32 = 3;
@@ -500,16 +537,23 @@
     const polyU32 = new Uint32Array(polyBufRaw);
     let polyVertCount = 0;
 
-    const polyVao = gl.createVertexArray();
-    gl.bindVertexArray(polyVao);
+    const polyVaos = new Array(RING_LEN);
+    const polyVbos = new Array(RING_LEN);
+    let polyRing = 0;
 
-    const polyVbo = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, polyVbo);
-    gl.bufferData(gl.ARRAY_BUFFER, polyBufRaw.byteLength, gl.STREAM_DRAW);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, POLY_STRIDE_BYTES, 0);
-    gl.enableVertexAttribArray(1);
-    gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, POLY_STRIDE_BYTES, 8);
+    for (let r = 0; r < RING_LEN; r++) {
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      const vbo = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      gl.bufferData(gl.ARRAY_BUFFER, polyBufRaw.byteLength, gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, POLY_STRIDE_BYTES, 0);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, POLY_STRIDE_BYTES, 8);
+      polyVaos[r] = vao;
+      polyVbos[r] = vbo;
+    }
 
     gl.bindVertexArray(null);
 
@@ -601,17 +645,36 @@
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, ATLAS_SIZE, ATLAS_SIZE, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
 
     const atlasMap = new Map();
+    const fontTables = new Map();
+    let lastFontKey = "";
+    let lastFontTable = null;
     let atlasX = 2;
     let atlasY = 2;
     let atlasRowH = 0;
 
     function resetAtlas() {
       atlasMap.clear();
+      fontTables.clear();
+      lastFontKey = "";
+      lastFontTable = null;
       atlasX = 2;
       atlasY = 2;
       atlasRowH = 0;
       gl.bindTexture(gl.TEXTURE_2D, atlasTex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, ATLAS_SIZE, ATLAS_SIZE, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    }
+
+    function getFontTable(fontStr, isStroke, lw) {
+      const fk = (isStroke ? "S|" : "F|") + fontStr + "|" + (isStroke ? lw : 0);
+      if (fk === lastFontKey && lastFontTable) return lastFontTable;
+      let t = fontTables.get(fk);
+      if (!t) {
+        t = new Array(128);
+        fontTables.set(fk, t);
+      }
+      lastFontKey = fk;
+      lastFontTable = t;
+      return t;
     }
 
     function getTextGlyph(text, font, isStroke, lineWidth) {
@@ -706,33 +769,37 @@
     let fpsLastMs = frameStartMs;
     let flushPending = false;
 
+    function onEndOfFrameFlush() {
+      flushPending = false;
+      flushAll();
+      const now = performance.now();
+      stats.frameMs = now - frameStartMs;
+      stats.drawCalls = frameDrawCalls;
+      stats.sdfInstances = frameSdf;
+      stats.polyTris = framePolyTris;
+      stats.texQuads = frameTex;
+      stats.fallbackDraws = frameFb;
+      fpsFrames++;
+      const dt = now - fpsLastMs;
+      if (dt >= 400) {
+        stats.fps = Math.round((fpsFrames * 1000) / dt);
+        fpsFrames = 0;
+        fpsLastMs = now;
+      }
+    }
+
     function scheduleEndOfFrameFlush() {
       if (flushPending) return;
       flushPending = true;
-      queueMicrotask(() => {
-        flushPending = false;
-        flushAll();
-        const now = performance.now();
-        stats.frameMs = now - frameStartMs;
-        stats.drawCalls = frameDrawCalls;
-        stats.sdfInstances = frameSdf;
-        stats.polyTris = framePolyTris;
-        stats.texQuads = frameTex;
-        stats.fallbackDraws = frameFb;
-        fpsFrames++;
-        const dt = now - fpsLastMs;
-        if (dt >= 400) {
-          stats.fps = Math.round((fpsFrames * 1000) / dt);
-          fpsFrames = 0;
-          fpsLastMs = now;
-        }
-      });
+      queueMicrotask(onEndOfFrameFlush);
     }
 
     function flushUber() {
       if (instCount === 0) return;
       syncViewport();
-      bindProgramVao(uberProg, uberVao);
+      const r = uberRing;
+      uberRing = (uberRing + 1) & 3;
+      bindProgramVao(uberProg, uberVaos[r]);
       if (uberVpW !== lastW || uberVpH !== lastH) {
         gl.uniform2f(uberViewportLoc, lastW, lastH);
         uberVpW = lastW;
@@ -742,8 +809,8 @@
         gl.activeTexture(gl.TEXTURE0 + i);
         gl.bindTexture(gl.TEXTURE_2D, activeTextures[i]);
       }
-      gl.bindBuffer(gl.ARRAY_BUFFER, instVbo);
-      gl.bufferData(gl.ARRAY_BUFFER, instF32.subarray(0, instCount * INST_STRIDE_F32), gl.STREAM_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, instVbos[r]);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, instF32.subarray(0, instCount * INST_STRIDE_F32));
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, instCount);
       frameDrawCalls++;
       instCount = 0;
@@ -753,14 +820,16 @@
     function flushPoly() {
       if (polyVertCount === 0) return;
       syncViewport();
-      bindProgramVao(polyProg, polyVao);
+      const r = polyRing;
+      polyRing = (polyRing + 1) & 3;
+      bindProgramVao(polyProg, polyVaos[r]);
       if (polyVpW !== lastW || polyVpH !== lastH) {
         gl.uniform2f(polyViewportLoc, lastW, lastH);
         polyVpW = lastW;
         polyVpH = lastH;
       }
-      gl.bindBuffer(gl.ARRAY_BUFFER, polyVbo);
-      gl.bufferData(gl.ARRAY_BUFFER, polyF32.subarray(0, polyVertCount * POLY_STRIDE_F32), gl.STREAM_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, polyVbos[r]);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, polyF32.subarray(0, polyVertCount * POLY_STRIDE_F32));
       gl.drawArrays(gl.TRIANGLES, 0, polyVertCount);
       frameDrawCalls++;
       framePolyTris += (polyVertCount / 3) | 0;
@@ -1240,16 +1309,41 @@
       return true;
     }
 
+    function pushLinearGradRect(x, y, w, h, grad) {
+      const ga = grad._args;
+      const gx = ga[2] - ga[0];
+      const gy = ga[3] - ga[1];
+      const len2 = gx * gx + gy * gy;
+      if (len2 < 1e-6) return false;
+      const cx = x + w * 0.5;
+      const cy = y + h * 0.5;
+      const invLen2 = 1 / len2;
+      const dx = gx * invLen2;
+      const dy = gy * invLen2;
+      const t0 = (cx - ga[0]) * dx + (cy - ga[1]) * dy;
+      const c0 = applyAlpha(grad._stops[0].u32, globalAlpha);
+      const c1 = applyAlpha(grad._stops[grad._stops.length - 1].u32, globalAlpha);
+      pushSdf(cx, cy, Math.abs(w) * 0.5, Math.abs(h) * 0.5, m0, m1, m2, m3, tx, ty, 8, dx, dy, t0, c0, c1);
+      return true;
+    }
+
     const _charGlyphs = [];
     function drawTextBatched(str, x, y, colU32, isStroke, lw) {
       const tint = applyAlpha(colU32, globalAlpha);
       if (isAscii(str)) {
+        const table = getFontTable(font, isStroke, lw);
         let totalW = 0;
         let maxAscent = 0;
         let maxDescent = 0;
-        _charGlyphs.length = str.length;
-        for (let i = 0; i < str.length; i++) {
-          const g = getTextGlyph(str[i], font, isStroke, lw);
+        const len = str.length;
+        _charGlyphs.length = len;
+        for (let i = 0; i < len; i++) {
+          const code = str.charCodeAt(i);
+          let g = table[code];
+          if (g === undefined) {
+            g = getTextGlyph(str[i], font, isStroke, lw);
+            table[code] = g;
+          }
           _charGlyphs[i] = g;
           if (g) {
             totalW += g.advW;
@@ -1266,7 +1360,7 @@
         else if (textBaseline === "top" || textBaseline === "hanging") baseY += maxAscent;
         else if (textBaseline === "bottom" || textBaseline === "ideographic") baseY -= maxDescent;
 
-        for (let i = 0; i < str.length; i++) {
+        for (let i = 0; i < len; i++) {
           const g = _charGlyphs[i];
           if (!g) continue;
           if (str.charCodeAt(i) !== 32) {
@@ -1295,6 +1389,7 @@
 
       get fillStyle() { return fillStyle; },
       set fillStyle(v) {
+        if (v === fillStyle) return;
         fillStyle = v;
         if (typeof v === "string") {
           fillGrad = null;
@@ -1311,6 +1406,7 @@
 
       get strokeStyle() { return strokeStyle; },
       set strokeStyle(v) {
+        if (v === strokeStyle) return;
         strokeStyle = v;
         if (typeof v === "string") {
           strokeIsComplex = false;
@@ -1335,7 +1431,7 @@
       },
 
       get font() { return font; },
-      set font(v) { if (typeof v === "string") font = v; },
+      set font(v) { if (v !== font && typeof v === "string") font = v; },
       get textAlign() { return textAlign; },
       set textAlign(v) { textAlign = v; },
       get textBaseline() { return textBaseline; },
@@ -1476,6 +1572,16 @@
           scheduleEndOfFrameFlush();
           return;
         }
+        if (
+          fillGrad &&
+          fillGrad._kind === "linear" &&
+          fillGrad._stops.length === 2 &&
+          shadowBlur === 0 &&
+          (filter === "none" || filter === "") &&
+          pushLinearGradRect(x, y, w, h, fillGrad)
+        ) {
+          return;
+        }
         if (needsFallback(fillIsComplex)) {
           resetBB();
           expandBB(x, y); expandBB(x + w, y); expandBB(x + w, y + h); expandBB(x, y + h);
@@ -1610,6 +1716,17 @@
             rectX + rectW * 0.5, rectY + rectH * 0.5, Math.abs(rectW) * 0.5, Math.abs(rectH) * 0.5,
             m0, m1, m2, m3, tx, ty, 2, 0, 0, 0, applyAlpha(fillU32, globalAlpha), 0
           );
+          return;
+        }
+        if (
+          pathKind === 2 &&
+          fillGrad &&
+          fillGrad._kind === "linear" &&
+          fillGrad._stops.length === 2 &&
+          shadowBlur === 0 &&
+          (filter === "none" || filter === "") &&
+          pushLinearGradRect(rectX, rectY, rectW, rectH, fillGrad)
+        ) {
           return;
         }
         if (pathKind === 3 && !pathHasCurves && !needsFallback(fillIsComplex)) {
