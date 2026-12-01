@@ -1,4 +1,3 @@
-// Surgical fixes for Evades' native client-side prediction.
 (() => {
   "use strict";
 
@@ -26,15 +25,16 @@
     });
   }
 
-  // 1. Flush keyboard state changes immediately instead of waiting for the next packet.
+  // Flush keyboard & active mouse input changes immediately instead of waiting for next packet.
   let gameState = null;
-  let flushPending = false;
+  let keyFlushPending = false;
+  let mouseFlushPending = false;
 
   function scheduleKeyFlush() {
-    if (flushPending || !gameState) return;
-    flushPending = true;
+    if (keyFlushPending || !gameState) return;
+    keyFlushPending = true;
     queueMicrotask(() => {
-      flushPending = false;
+      keyFlushPending = false;
       const s = gameState;
       if (!s || s.disconnected || s.initial || !s.self?.entity) return;
       if (!s.keys || !s.previousKeys || typeof s.keys.difference !== "function") return;
@@ -44,13 +44,25 @@
     });
   }
 
+  function scheduleMouseFlush() {
+    if (mouseFlushPending || !gameState || !gameState.mouseDown) return;
+    mouseFlushPending = true;
+    requestAnimationFrame(() => {
+      mouseFlushPending = false;
+      const s = gameState;
+      if (!s || s.disconnected || s.initial || !s.mouseDown || !s.self?.entity) return;
+      try { s.processInputs(); } catch (_) {}
+    });
+  }
+
   watch("xpBar", (o) => typeof o.processInputs === "function", (o) => {
     gameState = o;
   });
   window.addEventListener("keydown", scheduleKeyFlush, false);
   window.addEventListener("keyup", scheduleKeyFlush, false);
+  window.addEventListener("mousemove", scheduleMouseFlush, { passive: true });
 
-  // 2. Keep renderCanvas() unlocked so native prediction/smoothing runs every rAF.
+  // Keep renderCanvas() running every rAF instead of skipping between packets.
   watch("lastRenderedPacket", (o) => typeof o.renderCanvas === "function", (o) => {
     if (o.__tcUnlock) return;
     o.__tcUnlock = true;
@@ -63,10 +75,29 @@
     requestAnimationFrame(loop);
   });
 
-  // 3. Patch native smoother (`wg.prototype.apply`):
-  //    - Clamp frameDt <= 50ms so hitches/alt-tab don't launch predicted pos off-screen.
-  //    - Snap immediately on sudden target warps (teleporters/abilities) instead of gliding.
-  //    - Snap stationary entities that warp instead of drifting.
+  // Patch native Entity.predict: when rAF lands on the exact ms of packet arrival (i === 0),
+  // native predict skips updating predictedX/Y and feeds stale coords into applySmoothing.
+  watch("predictedX", (o) => typeof o.predict === "function" && typeof o.applySmoothing === "function", (inst) => {
+    let proto = Object.getPrototypeOf(inst);
+    while (proto && !Object.prototype.hasOwnProperty.call(proto, "predict")) {
+      proto = Object.getPrototypeOf(proto);
+    }
+    if (!proto || proto.__tcPredPatched) return;
+    proto.__tcPredPatched = true;
+    const origPredict = proto.predict;
+    proto.predict = function (state) {
+      if (Number.isFinite(this.x) && Number.isFinite(this.y)) {
+        this.predictedX = this.x;
+        this.predictedY = this.y;
+      }
+      return origPredict.call(this, state);
+    };
+  });
+
+  // Patch native smoother (`wg`):
+  // - Tighten local player tauMs (80 -> 35ms) and disable 2x jitterWiden rubberbanding.
+  // - Clamp frameDt <= 50ms to prevent post-hitch overshoot.
+  // - Snap on teleports / ability warps / stationary entity warps.
   watch("lastVx", (o) => typeof o.apply === "function" && typeof o.reset === "function", (inst) => {
     const proto = Object.getPrototypeOf(inst);
     if (!proto || proto.__tcPatched) return;
@@ -82,6 +113,11 @@
     };
 
     proto.apply = function (tx, ty, vx, vy, frameDt, minSpeed, decel) {
+      if (this.jitterWiden) {
+        this.jitterWiden = false;
+        if (this.tauMs > 35) this.tauMs = 35;
+      }
+
       const dt = Number.isFinite(frameDt) && frameDt > 0 ? Math.min(frameDt, 50) : 16.6667;
 
       if (Number.isFinite(tx) && Number.isFinite(ty)) {
@@ -89,8 +125,7 @@
         const speed = Math.max(vel, Number.isFinite(minSpeed) ? minSpeed : 0, 1);
 
         if (Number.isFinite(this.__tcPrevTx) && Number.isFinite(this.__tcPrevTy)) {
-          const jump = Math.hypot(tx - this.__tcPrevTx, ty - this.__tcPrevTy);
-          if (jump > Math.max(speed * 3.5, 32)) {
+          if (Math.hypot(tx - this.__tcPrevTx, ty - this.__tcPrevTy) > Math.max(speed * 3.5, 32)) {
             this.dispX = tx;
             this.dispY = ty;
             this.lastVx = vx || 0;
@@ -118,7 +153,6 @@
     };
   });
 
-  // 4. Drop noisy `[pred]` console warnings during reconcile spikes.
   const origWarn = console.warn;
   console.warn = function (...args) {
     if (typeof args[0] === "string" && args[0].startsWith("[pred]")) return;

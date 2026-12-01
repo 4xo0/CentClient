@@ -1,4 +1,3 @@
-// WebGL2 instanced SDF + 16-slot multi-texture Canvas2D shim for #canvas.
 (() => {
   "use strict";
 
@@ -19,10 +18,6 @@
 
   const origGetContext = HTMLCanvasElement.prototype.getContext;
 
-  // Track mutations on offscreen 2D canvases so static caches (walls, areas, sprite
-  // slices) upload once, while dynamic 2D canvases (e.g. shared tint scratch `pu`,
-  // `canvasLighting`) re-upload only when mutated. Non-2D canvases (e.g. `glCanvas`)
-  // are flagged as always-dynamic.
   const dirtyProto = CanvasRenderingContext2D.prototype;
   const mutMethods = [
     "fillRect",
@@ -49,8 +44,6 @@
     };
   }
 
-  // ------------------------------------------------------- color cache
-
   const colorCache = new Map();
   let colorProbeCtx = null;
 
@@ -75,7 +68,7 @@
     if (cached !== undefined) return cached;
 
     let packed = 0xffffffff;
-    const s = str.trim();
+    const s = str.charCodeAt(0) === 35 ? str : str.trim();
     const len = s.length;
 
     if (len > 0 && s.charCodeAt(0) === 35) {
@@ -85,10 +78,12 @@
         const b = (hexDigit(s.charCodeAt(5)) << 4) | hexDigit(s.charCodeAt(6));
         packed = packRgba(r, g, b, 255);
       } else if (len === 4) {
-        const r = hexDigit(s.charCodeAt(1)) * 17;
-        const g = hexDigit(s.charCodeAt(2)) * 17;
-        const b = hexDigit(s.charCodeAt(3)) * 17;
-        packed = packRgba(r, g, b, 255);
+        packed = packRgba(
+          hexDigit(s.charCodeAt(1)) * 17,
+          hexDigit(s.charCodeAt(2)) * 17,
+          hexDigit(s.charCodeAt(3)) * 17,
+          255
+        );
       } else if (len === 9) {
         const r = (hexDigit(s.charCodeAt(1)) << 4) | hexDigit(s.charCodeAt(2));
         const g = (hexDigit(s.charCodeAt(3)) << 4) | hexDigit(s.charCodeAt(4));
@@ -96,21 +91,19 @@
         const a = (hexDigit(s.charCodeAt(7)) << 4) | hexDigit(s.charCodeAt(8));
         packed = packRgba(r, g, b, a);
       } else if (len === 5) {
-        const r = hexDigit(s.charCodeAt(1)) * 17;
-        const g = hexDigit(s.charCodeAt(2)) * 17;
-        const b = hexDigit(s.charCodeAt(3)) * 17;
-        const a = hexDigit(s.charCodeAt(4)) * 17;
-        packed = packRgba(r, g, b, a);
+        packed = packRgba(
+          hexDigit(s.charCodeAt(1)) * 17,
+          hexDigit(s.charCodeAt(2)) * 17,
+          hexDigit(s.charCodeAt(3)) * 17,
+          hexDigit(s.charCodeAt(4)) * 17
+        );
       }
     } else if (s.startsWith("rgba(") || s.startsWith("rgb(")) {
       const inner = s.slice(s.indexOf("(") + 1, s.lastIndexOf(")"));
       const parts = inner.split(",");
       if (parts.length >= 3) {
-        const r = parseFloat(parts[0]);
-        const g = parseFloat(parts[1]);
-        const b = parseFloat(parts[2]);
         const a = parts.length >= 4 ? Math.round(parseFloat(parts[3]) * 255) : 255;
-        packed = packRgba(r, g, b, a);
+        packed = packRgba(parseFloat(parts[0]), parseFloat(parts[1]), parseFloat(parts[2]), a);
       }
     } else {
       if (!colorProbeCtx) {
@@ -139,11 +132,9 @@
     return ((packed & 0x00ffffff) | (newA << 24)) >>> 0;
   }
 
-  // ------------------------------------------------------- lightweight gradients
-
   class TightGradient {
     constructor(kind, args, fbCtx) {
-      this._kind = kind; // "radial" | "linear"
+      this._kind = kind;
       this._args = args;
       this._stops = [];
       this._fbCtx = fbCtx;
@@ -168,15 +159,7 @@
     }
   }
 
-  // ------------------------------------------------------- shaders
-
-  // Modes:
-  //   0: fill circle (solid)
-  //   1: stroke circle (solid)
-  //   2: fill rect (solid)
-  //   3: stroke rect (solid)
-  //   4: line segment (world space)
-  //   5: radial-gradient circle (aColor = inner, aColor2 = outer, aAux.y = r0/r1)
+  // Modes: 0 fill circle, 1 stroke circle, 2 fill rect, 3 stroke rect, 4 line, 5 radial-grad circle
   const SDF_VS = `#version 300 es
   precision highp float;
 
@@ -207,7 +190,6 @@
     vec2 worldPos;
 
     if (mode < 1.5 || mode > 4.5) {
-      // Circle (mode 0 fill, 1 stroke, 5 radial gradient)
       float r = aGeom.z;
       float lw = aGeom.w;
       float pad = (mode > 0.5 && mode < 1.5 ? lw * 0.5 : 0.0) + aa * 1.5;
@@ -221,7 +203,6 @@
       vParams = vec4(r, mode > 4.5 ? aAux.y : lw * 0.5, mode, aa);
       vAngles = aAux.zw;
     } else if (mode < 3.5) {
-      // Rect (mode 2 fill, 3 stroke)
       float hw = aGeom.z;
       float hh = aGeom.w;
       float lw = aAux.y;
@@ -235,7 +216,6 @@
       vParams = vec4(hw, mode > 2.5 ? lw * 0.5 : hh, mode, aa);
       vAngles = vec2(hh, 0.0);
     } else {
-      // Line segment (mode 4, world space)
       vec2 p0 = aGeom.xy;
       vec2 p1 = aGeom.zw;
       vec2 d = p1 - p0;
@@ -290,7 +270,6 @@
         if (rel > sweep) discard;
       }
     } else if (mode > 4.5) {
-      // Radial gradient circle: vParams.x = r1, vParams.y = r0/r1
       float r1 = max(vParams.x, 0.001);
       float len = length(vLocal);
       cov = 1.0 - smoothstep(-aa, aa, len - r1);
@@ -318,7 +297,6 @@
     outColor = vec4(col.rgb * a, a);
   }`;
 
-  // Simple solid-color polygon triangle shader
   const POLY_VS = `#version 300 es
   precision highp float;
   layout(location = 0) in vec2 aPos;
@@ -339,7 +317,6 @@
     outColor = vec4(vColor.rgb * vColor.a, vColor.a);
   }`;
 
-  // 16-slot multi-textured instanced quad shader
   const TEX_VS = `#version 300 es
   precision highp float;
 
@@ -348,7 +325,7 @@
   layout(location = 2) in vec4 aUV;
   layout(location = 3) in vec4 aMat;
   layout(location = 4) in vec2 aTrans;
-  layout(location = 5) in vec2 aAlphaSlot; // (alpha, texSlot)
+  layout(location = 5) in vec2 aAlphaSlot;
 
   uniform vec2 uViewport;
 
@@ -410,7 +387,7 @@
     if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
       const log = gl.getShaderInfoLog(sh);
       gl.deleteShader(sh);
-      throw new Error("Shader compile failed: " + log);
+      throw new Error(log);
     }
     return sh;
   }
@@ -427,12 +404,10 @@
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
       const log = gl.getProgramInfoLog(prog);
       gl.deleteProgram(prog);
-      throw new Error("Program link failed: " + log);
+      throw new Error(log);
     }
     return prog;
   }
-
-  // ------------------------------------------------------- WebGL2 Renderer
 
   function createWebGL2Context2D(canvas) {
     const gl = origGetContext.call(canvas, "webgl2", {
@@ -460,7 +435,23 @@
     for (let i = 0; i < 16; i++) texUnits[i] = i;
     gl.uniform1iv(gl.getUniformLocation(texProg, "uTex"), texUnits);
 
-    // --- 1. SDF Instanced Buffer (16 floats = 64 bytes per instance) ---
+    let curProg = texProg;
+    let curVao = null;
+    let sdfVpW = 0, sdfVpH = 0;
+    let polyVpW = 0, polyVpH = 0;
+    let texVpW = 0, texVpH = 0;
+
+    function bindProgramVao(prog, vao) {
+      if (curProg !== prog) {
+        gl.useProgram(prog);
+        curProg = prog;
+      }
+      if (curVao !== vao) {
+        gl.bindVertexArray(vao);
+        curVao = vao;
+      }
+    }
+
     const MAX_SDF = 16384;
     const SDF_STRIDE_F32 = 16;
     const SDF_STRIDE_BYTES = SDF_STRIDE_F32 * 4;
@@ -485,28 +476,22 @@
     gl.enableVertexAttribArray(1);
     gl.vertexAttribPointer(1, 4, gl.FLOAT, false, SDF_STRIDE_BYTES, 0);
     gl.vertexAttribDivisor(1, 1);
-
     gl.enableVertexAttribArray(2);
     gl.vertexAttribPointer(2, 4, gl.FLOAT, false, SDF_STRIDE_BYTES, 16);
     gl.vertexAttribDivisor(2, 1);
-
     gl.enableVertexAttribArray(3);
     gl.vertexAttribPointer(3, 2, gl.FLOAT, false, SDF_STRIDE_BYTES, 32);
     gl.vertexAttribDivisor(3, 1);
-
     gl.enableVertexAttribArray(4);
     gl.vertexAttribPointer(4, 4, gl.FLOAT, false, SDF_STRIDE_BYTES, 40);
     gl.vertexAttribDivisor(4, 1);
-
     gl.enableVertexAttribArray(5);
     gl.vertexAttribPointer(5, 4, gl.UNSIGNED_BYTE, true, SDF_STRIDE_BYTES, 56);
     gl.vertexAttribDivisor(5, 1);
-
     gl.enableVertexAttribArray(6);
     gl.vertexAttribPointer(6, 4, gl.UNSIGNED_BYTE, true, SDF_STRIDE_BYTES, 60);
     gl.vertexAttribDivisor(6, 1);
 
-    // --- 2. Polygon Triangle Buffer (3 floats = 12 bytes per vertex: x, y, u32 color) ---
     const MAX_POLY_VERTS = 24576;
     const POLY_STRIDE_F32 = 3;
     const POLY_STRIDE_BYTES = POLY_STRIDE_F32 * 4;
@@ -521,14 +506,11 @@
     const polyVbo = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, polyVbo);
     gl.bufferData(gl.ARRAY_BUFFER, polyBufRaw.byteLength, gl.STREAM_DRAW);
-
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, POLY_STRIDE_BYTES, 0);
-
     gl.enableVertexAttribArray(1);
     gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, POLY_STRIDE_BYTES, 8);
 
-    // --- 3. Multi-Textured Quad Instanced Buffer (16 floats = 64 bytes per instance) ---
     const MAX_TEX = 4096;
     const TEX_STRIDE_F32 = 16;
     const TEX_STRIDE_BYTES = TEX_STRIDE_F32 * 4;
@@ -553,26 +535,21 @@
     gl.enableVertexAttribArray(1);
     gl.vertexAttribPointer(1, 4, gl.FLOAT, false, TEX_STRIDE_BYTES, 0);
     gl.vertexAttribDivisor(1, 1);
-
     gl.enableVertexAttribArray(2);
     gl.vertexAttribPointer(2, 4, gl.FLOAT, false, TEX_STRIDE_BYTES, 16);
     gl.vertexAttribDivisor(2, 1);
-
     gl.enableVertexAttribArray(3);
     gl.vertexAttribPointer(3, 4, gl.FLOAT, false, TEX_STRIDE_BYTES, 32);
     gl.vertexAttribDivisor(3, 1);
-
     gl.enableVertexAttribArray(4);
     gl.vertexAttribPointer(4, 2, gl.FLOAT, false, TEX_STRIDE_BYTES, 48);
     gl.vertexAttribDivisor(4, 1);
-
     gl.enableVertexAttribArray(5);
     gl.vertexAttribPointer(5, 2, gl.FLOAT, false, TEX_STRIDE_BYTES, 56);
     gl.vertexAttribDivisor(5, 1);
 
     gl.bindVertexArray(null);
 
-    // GL state
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
@@ -590,7 +567,6 @@
       }
     }
 
-    // --- Texture Cache for drawImage ---
     const texCache = new WeakMap();
 
     function isTexQueued(tex) {
@@ -610,8 +586,7 @@
 
       let entry = texCache.get(src);
       const isCanvas = src instanceof HTMLCanvasElement;
-      // Non-2D canvases (e.g. Evades' glLighting WebGL canvas) don't trigger our 2D dirty hook,
-      // so always re-upload them when drawn.
+      // Non-2D canvases (e.g. glLighting's WebGL canvas) bypass the 2D dirty hook.
       const isWebGLCanvas = isCanvas && !src.__tightIs2D;
       const dirtyVer = isCanvas ? src.__tightDirty | 0 : 0;
 
@@ -626,11 +601,8 @@
         entry = { tex, w, h, ver: dirtyVer };
         texCache.set(src, entry);
       } else if (isWebGLCanvas || (isCanvas && (entry.ver !== dirtyVer || entry.w !== w || entry.h !== h))) {
-        // CRITICAL: flush any pending quads that reference the OLD contents of this
-        // canvas (e.g. Evades' shared tint canvas `pu`) BEFORE overwriting the GPU texture!
-        if (texCount > 0 && isTexQueued(entry.tex)) {
-          flushTex();
-        }
+        // Flush pending quads referencing the previous contents (e.g. shared tint canvas `pu`).
+        if (texCount > 0 && isTexQueued(entry.tex)) flushTex();
         gl.bindTexture(gl.TEXTURE_2D, entry.tex);
         if (entry.w !== w || entry.h !== h) {
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
@@ -644,10 +616,10 @@
       return entry;
     }
 
-    // --- Zero-Readback Shelf-Packed Text Atlas (1024x1024) ---
+    // Grow-only scratch canvas avoids Skia backing-store reallocs on every new text string.
     const ATLAS_SIZE = 1024;
     const glyphCanvas = document.createElement("canvas");
-    glyphCanvas.width = 256;
+    glyphCanvas.width = 512;
     glyphCanvas.height = 64;
     const glyphCtx = origGetContext.call(glyphCanvas, "2d");
 
@@ -704,31 +676,27 @@
       atlasX += tw + 2;
       if (th > atlasRowH) atlasRowH = th;
 
-      if (glyphCanvas.width !== tw || glyphCanvas.height !== th) {
-        glyphCanvas.width = tw;
-        glyphCanvas.height = th;
-      } else {
-        glyphCtx.clearRect(0, 0, tw, th);
-      }
+      if (glyphCanvas.width < tw) glyphCanvas.width = Math.min(ATLAS_SIZE, tw * 2);
+      if (glyphCanvas.height < th) glyphCanvas.height = Math.min(ATLAS_SIZE, th * 2);
+      glyphCtx.clearRect(0, 0, tw, th);
 
       glyphCtx.font = font;
       glyphCtx.textAlign = "left";
       glyphCtx.textBaseline = "alphabetic";
-      const drawX = pad;
-      const drawY = pad + ascent;
       if (isStroke) {
         glyphCtx.strokeStyle = style;
         glyphCtx.lineWidth = lineWidth;
         glyphCtx.lineJoin = "round";
-        glyphCtx.strokeText(text, drawX, drawY);
+        glyphCtx.strokeText(text, pad, pad + ascent);
       } else {
         glyphCtx.fillStyle = style;
-        glyphCtx.fillText(text, drawX, drawY);
+        glyphCtx.fillText(text, pad, pad + ascent);
       }
 
-      // Direct GPU-to-GPU upload from small glyphCanvas (ZERO getImageData readback!)
       gl.bindTexture(gl.TEXTURE_2D, atlasTex);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, gx, gy, gl.RGBA, gl.UNSIGNED_BYTE, glyphCanvas);
+      gl.pixelStorei(gl.UNPACK_ROW_LENGTH, glyphCanvas.width);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, gx, gy, tw, th, gl.RGBA, gl.UNSIGNED_BYTE, glyphCanvas);
+      gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
 
       const entry = {
         u0: gx / ATLAS_SIZE,
@@ -747,10 +715,10 @@
       return entry;
     }
 
-    // --- Tight Bounding-Box 2D Scratch Fallback ---
+    // Grow-only fallback canvas + texture for rare curves/shadows/linear gradients.
     const fbCanvas = document.createElement("canvas");
-    fbCanvas.width = 128;
-    fbCanvas.height = 128;
+    fbCanvas.width = 256;
+    fbCanvas.height = 256;
     const fbCtx = origGetContext.call(fbCanvas, "2d");
     const fbTex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, fbTex);
@@ -758,10 +726,10 @@
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    let fbTexW = 0;
-    let fbTexH = 0;
+    let fbTexW = 256;
+    let fbTexH = 256;
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, fbTexW, fbTexH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
 
-    // --- Frame Telemetry ---
     let frameDrawCalls = 0;
     let frameSdf = 0;
     let framePolyTris = 0;
@@ -798,9 +766,12 @@
     function flushSdf() {
       if (sdfCount === 0) return;
       syncViewport();
-      gl.useProgram(sdfProg);
-      gl.uniform2f(sdfViewportLoc, lastW, lastH);
-      gl.bindVertexArray(sdfVao);
+      bindProgramVao(sdfProg, sdfVao);
+      if (sdfVpW !== lastW || sdfVpH !== lastH) {
+        gl.uniform2f(sdfViewportLoc, lastW, lastH);
+        sdfVpW = lastW;
+        sdfVpH = lastH;
+      }
       gl.bindBuffer(gl.ARRAY_BUFFER, sdfInstVbo);
       gl.bufferData(gl.ARRAY_BUFFER, sdfF32.subarray(0, sdfCount * SDF_STRIDE_F32), gl.STREAM_DRAW);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, sdfCount);
@@ -812,9 +783,12 @@
     function flushPoly() {
       if (polyVertCount === 0) return;
       syncViewport();
-      gl.useProgram(polyProg);
-      gl.uniform2f(polyViewportLoc, lastW, lastH);
-      gl.bindVertexArray(polyVao);
+      bindProgramVao(polyProg, polyVao);
+      if (polyVpW !== lastW || polyVpH !== lastH) {
+        gl.uniform2f(polyViewportLoc, lastW, lastH);
+        polyVpW = lastW;
+        polyVpH = lastH;
+      }
       gl.bindBuffer(gl.ARRAY_BUFFER, polyVbo);
       gl.bufferData(gl.ARRAY_BUFFER, polyF32.subarray(0, polyVertCount * POLY_STRIDE_F32), gl.STREAM_DRAW);
       gl.drawArrays(gl.TRIANGLES, 0, polyVertCount);
@@ -826,13 +800,16 @@
     function flushTex() {
       if (texCount === 0 || activeTexCount === 0) return;
       syncViewport();
-      gl.useProgram(texProg);
-      gl.uniform2f(texViewportLoc, lastW, lastH);
+      bindProgramVao(texProg, texVao);
+      if (texVpW !== lastW || texVpH !== lastH) {
+        gl.uniform2f(texViewportLoc, lastW, lastH);
+        texVpW = lastW;
+        texVpH = lastH;
+      }
       for (let i = 0; i < activeTexCount; i++) {
         gl.activeTexture(gl.TEXTURE0 + i);
         gl.bindTexture(gl.TEXTURE_2D, activeTextures[i]);
       }
-      gl.bindVertexArray(texVao);
       gl.bindBuffer(gl.ARRAY_BUFFER, texInstVbo);
       gl.bufferData(gl.ARRAY_BUFFER, texF32.subarray(0, texCount * TEX_STRIDE_F32), gl.STREAM_DRAW);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, texCount);
@@ -849,6 +826,23 @@
     }
 
     function pushSdf(g0, g1, g2, g3, m0, m1, m2, m3, tx, ty, mode, param, a0, a1, col1, col2) {
+      // Axis-aligned viewport AABB cull
+      if (m1 === 0 && m2 === 0 && lastW > 0) {
+        if (mode < 1.5 || mode > 4.5) {
+          const sx = m0 * g0 + tx;
+          const sy = m3 * g1 + ty;
+          const s = m0 > m3 ? (m0 < 0 ? -m0 : m0) : (m3 < 0 ? -m3 : m3);
+          const sr = g2 * s + (mode === 1 ? g3 * s : 0) + 2;
+          if (sx + sr < 0 || sx - sr > lastW || sy + sr < 0 || sy - sr > lastH) return;
+        } else if (mode < 3.5) {
+          const sx = m0 * g0 + tx;
+          const sy = m3 * g1 + ty;
+          const shw = g2 * (m0 < 0 ? -m0 : m0) + (mode === 3 ? param : 0) + 2;
+          const shh = g3 * (m3 < 0 ? -m3 : m3) + (mode === 3 ? param : 0) + 2;
+          if (sx + shw < 0 || sx - shw > lastW || sy + shh < 0 || sy - shh > lastH) return;
+        }
+      }
+
       if (polyVertCount > 0) flushPoly();
       if (texCount > 0) flushTex();
       if (sdfCount >= MAX_SDF) flushSdf();
@@ -886,6 +880,16 @@
     }
 
     function pushTex(tex, dx, dy, dw, dh, u0, v0, u1, v1, m0, m1, m2, m3, tx, ty, alpha) {
+      if (m1 === 0 && m2 === 0 && lastW > 0) {
+        const x0 = m0 * dx + tx;
+        const x1 = m0 * (dx + dw) + tx;
+        const y0 = m3 * dy + ty;
+        const y1 = m3 * (dy + dh) + ty;
+        if ((x0 < 0 && x1 < 0) || (x0 > lastW && x1 > lastW) || (y0 < 0 && y1 < 0) || (y0 > lastH && y1 > lastH)) {
+          return;
+        }
+      }
+
       if (sdfCount > 0) flushSdf();
       if (polyVertCount > 0) flushPoly();
       let slot = -1;
@@ -896,9 +900,7 @@
         }
       }
       if (slot === -1) {
-        if (activeTexCount >= 16 || texCount >= MAX_TEX) {
-          flushTex();
-        }
+        if (activeTexCount >= 16 || texCount >= MAX_TEX) flushTex();
         slot = activeTexCount;
         activeTextures[activeTexCount++] = tex;
       } else if (texCount >= MAX_TEX) {
@@ -928,7 +930,6 @@
       scheduleEndOfFrameFlush();
     }
 
-    // --- Zero-GC Pre-Allocated State Stack ---
     let m0 = 1, m1 = 0, m2 = 0, m3 = 1, tx = 0, ty = 0;
     let fillStyle = "#000000";
     let fillU32 = 0xff000000;
@@ -951,7 +952,6 @@
     let shadowOffsetX = 0;
     let shadowOffsetY = 0;
     let filter = "none";
-    let imageSmoothingEnabled = true;
     let scissorActive = false;
     let scissorX = 0, scissorY = 0, scissorW = 0, scissorH = 0;
 
@@ -966,7 +966,7 @@
         font: "10px sans-serif", textAlign: "start", textBaseline: "alphabetic",
         lineCap: "butt", lineJoin: "miter", miterLimit: 10,
         shadowBlur: 0, shadowColor: "rgba(0,0,0,0)", shadowOffsetX: 0, shadowOffsetY: 0,
-        filter: "none", imageSmoothingEnabled: true,
+        filter: "none",
         scissorActive: false, scissorX: 0, scissorY: 0, scissorW: 0, scissorH: 0,
       };
     }
@@ -974,17 +974,11 @@
 
     function applyBlendMode(op) {
       flushAll();
-      if (op === "lighter") {
-        gl.blendFunc(gl.ONE, gl.ONE);
-      } else if (op === "destination-in") {
-        gl.blendFunc(gl.ZERO, gl.SRC_ALPHA);
-      } else if (op === "destination-out") {
-        gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
-      } else if (op === "source-atop") {
-        gl.blendFunc(gl.DST_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-      } else {
-        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      }
+      if (op === "lighter") gl.blendFunc(gl.ONE, gl.ONE);
+      else if (op === "destination-in") gl.blendFunc(gl.ZERO, gl.SRC_ALPHA);
+      else if (op === "destination-out") gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
+      else if (op === "source-atop") gl.blendFunc(gl.DST_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     }
 
     function applyScissor(active, x, y, w, h) {
@@ -998,8 +992,7 @@
       }
     }
 
-    // --- Zero-Allocation Fast-Path Shape Recorder ---
-    // pathKind: 0 = empty, 1 = single arc, 2 = single rect, 3 = poly/complex
+    // pathKind: 0 empty, 1 single arc, 2 single rect, 3 poly/complex
     let pathKind = 0;
     let arcX = 0, arcY = 0, arcR = 0, arcStart = 0, arcSweep = 6.2831853;
     let rectX = 0, rectY = 0, rectW = 0, rectH = 0;
@@ -1027,7 +1020,6 @@
       return isComplexStyle || shadowBlur > 0 || (filter !== "none" && filter !== "");
     }
 
-    // Compute tight world-space bounding box for fallback draws (avoids 1920x1080 uploads!)
     const _bb = { minX: 0, minY: 0, maxX: 0, maxY: 0 };
     function resetBB() {
       _bb.minX = 1e9; _bb.minY = 1e9; _bb.maxX = -1e9; _bb.maxY = -1e9;
@@ -1058,8 +1050,6 @@
           const op = pathOps[i++];
           if (op === 0 || op === 1) {
             expandBB(pathOps[i++], pathOps[i++]);
-          } else if (op === 2) {
-            // closePath
           } else if (op === 3) {
             const x = pathOps[i++], y = pathOps[i++], w = pathOps[i++], h = pathOps[i++];
             expandBB(x, y); expandBB(x + w, y); expandBB(x + w, y + h); expandBB(x, y + h);
@@ -1091,13 +1081,10 @@
       const bh = by2 - by;
       if (bw <= 0 || bh <= 0) return;
 
-      if (fbCanvas.width !== bw || fbCanvas.height !== bh) {
-        fbCanvas.width = bw;
-        fbCanvas.height = bh;
-      } else {
-        fbCtx.setTransform(1, 0, 0, 1, 0, 0);
-        fbCtx.clearRect(0, 0, bw, bh);
-      }
+      if (fbCanvas.width < bw) fbCanvas.width = Math.max(bw, fbCanvas.width * 2);
+      if (fbCanvas.height < bh) fbCanvas.height = Math.max(bh, fbCanvas.height * 2);
+      fbCtx.setTransform(1, 0, 0, 1, 0, 0);
+      fbCtx.clearRect(0, 0, bw, bh);
 
       fbCtx.setTransform(m0, m1, m2, m3, tx - bx, ty - by);
       fbCtx.fillStyle = fillStyle instanceof TightGradient ? fillStyle.getNative() : fillStyle;
@@ -1119,14 +1106,16 @@
       drawFn(fbCtx);
 
       gl.bindTexture(gl.TEXTURE_2D, fbTex);
-      if (fbTexW !== bw || fbTexH !== bh) {
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, fbCanvas);
-        fbTexW = bw;
-        fbTexH = bh;
-      } else {
-        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, fbCanvas);
+      if (fbTexW < bw || fbTexH < bh) {
+        fbTexW = Math.max(fbTexW, fbCanvas.width);
+        fbTexH = Math.max(fbTexH, fbCanvas.height);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, fbTexW, fbTexH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
       }
-      pushTex(fbTex, bx, by, bw, bh, 0, 0, 1, 1, 1, 0, 0, 1, 0, 0, 1);
+      gl.pixelStorei(gl.UNPACK_ROW_LENGTH, fbCanvas.width);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, bw, bh, gl.RGBA, gl.UNSIGNED_BYTE, fbCanvas);
+      gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
+
+      pushTex(fbTex, bx, by, bw, bh, 0, 0, bw / fbTexW, bh / fbTexH, 1, 0, 0, 1, 0, 0, 1);
       flushTex();
       frameFb++;
     }
@@ -1144,29 +1133,16 @@
       let i = 0;
       while (i < pathOps.length) {
         const op = pathOps[i++];
-        if (op === 0) {
-          c.moveTo(pathOps[i++], pathOps[i++]);
-        } else if (op === 1) {
-          c.lineTo(pathOps[i++], pathOps[i++]);
-        } else if (op === 2) {
-          c.closePath();
-        } else if (op === 3) {
-          c.rect(pathOps[i++], pathOps[i++], pathOps[i++], pathOps[i++]);
-        } else if (op === 4) {
-          c.arc(pathOps[i++], pathOps[i++], pathOps[i++], pathOps[i++], pathOps[i++], Boolean(pathOps[i++]));
-        } else if (op === 5) {
-          c.quadraticCurveTo(pathOps[i++], pathOps[i++], pathOps[i++], pathOps[i++]);
-        } else if (op === 6) {
-          c.bezierCurveTo(
-            pathOps[i++], pathOps[i++],
-            pathOps[i++], pathOps[i++],
-            pathOps[i++], pathOps[i++]
-          );
-        }
+        if (op === 0) c.moveTo(pathOps[i++], pathOps[i++]);
+        else if (op === 1) c.lineTo(pathOps[i++], pathOps[i++]);
+        else if (op === 2) c.closePath();
+        else if (op === 3) c.rect(pathOps[i++], pathOps[i++], pathOps[i++], pathOps[i++]);
+        else if (op === 4) c.arc(pathOps[i++], pathOps[i++], pathOps[i++], pathOps[i++], pathOps[i++], Boolean(pathOps[i++]));
+        else if (op === 5) c.quadraticCurveTo(pathOps[i++], pathOps[i++], pathOps[i++], pathOps[i++]);
+        else if (op === 6) c.bezierCurveTo(pathOps[i++], pathOps[i++], pathOps[i++], pathOps[i++], pathOps[i++], pathOps[i++]);
       }
     }
 
-    // Fast convex/simple polygon fan triangulation into POLY_PROG (zero fallback!)
     const _polyPts = [];
     function fillSimplePolygons(colU32) {
       let i = 0;
@@ -1177,12 +1153,7 @@
         if (n >= 3) {
           const x0 = _polyPts[0], y0 = _polyPts[1];
           for (let k = 1; k < n - 1; k++) {
-            pushTri(
-              x0, y0,
-              _polyPts[k * 2], _polyPts[k * 2 + 1],
-              _polyPts[(k + 1) * 2], _polyPts[(k + 1) * 2 + 1],
-              colU32
-            );
+            pushTri(x0, y0, _polyPts[k * 2], _polyPts[k * 2 + 1], _polyPts[(k + 1) * 2], _polyPts[(k + 1) * 2 + 1], colU32);
           }
         }
         _polyPts.length = 0;
@@ -1208,9 +1179,9 @@
       flushSubPoly();
     }
 
-    // --- Fake CanvasRenderingContext2D ---
     const ctx = {
       canvas,
+      imageSmoothingEnabled: true,
 
       get fillStyle() { return fillStyle; },
       set fillStyle(v) {
@@ -1255,39 +1226,26 @@
 
       get font() { return font; },
       set font(v) { if (typeof v === "string") font = v; },
-
       get textAlign() { return textAlign; },
       set textAlign(v) { textAlign = v; },
-
       get textBaseline() { return textBaseline; },
       set textBaseline(v) { textBaseline = v; },
-
       get lineCap() { return lineCap; },
       set lineCap(v) { lineCap = v; },
-
       get lineJoin() { return lineJoin; },
       set lineJoin(v) { lineJoin = v; },
-
       get miterLimit() { return miterLimit; },
       set miterLimit(v) { miterLimit = v; },
-
       get shadowBlur() { return shadowBlur; },
       set shadowBlur(v) { shadowBlur = Number(v) || 0; },
-
       get shadowColor() { return shadowColor; },
       set shadowColor(v) { shadowColor = v; },
-
       get shadowOffsetX() { return shadowOffsetX; },
       set shadowOffsetX(v) { shadowOffsetX = Number(v) || 0; },
-
       get shadowOffsetY() { return shadowOffsetY; },
       set shadowOffsetY(v) { shadowOffsetY = Number(v) || 0; },
-
       get filter() { return filter; },
       set filter(v) { filter = v || "none"; },
-
-      get imageSmoothingEnabled() { return imageSmoothingEnabled; },
-      set imageSmoothingEnabled(v) { imageSmoothingEnabled = Boolean(v); },
 
       save() {
         if (stackTop >= STACK_CAP) return;
@@ -1300,7 +1258,7 @@
         s.lineCap = lineCap; s.lineJoin = lineJoin; s.miterLimit = miterLimit;
         s.shadowBlur = shadowBlur; s.shadowColor = shadowColor;
         s.shadowOffsetX = shadowOffsetX; s.shadowOffsetY = shadowOffsetY;
-        s.filter = filter; s.imageSmoothingEnabled = imageSmoothingEnabled;
+        s.filter = filter;
         s.scissorActive = scissorActive; s.scissorX = scissorX; s.scissorY = scissorY;
         s.scissorW = scissorW; s.scissorH = scissorH;
       },
@@ -1322,7 +1280,7 @@
         lineCap = s.lineCap; lineJoin = s.lineJoin; miterLimit = s.miterLimit;
         shadowBlur = s.shadowBlur; shadowColor = s.shadowColor;
         shadowOffsetX = s.shadowOffsetX; shadowOffsetY = s.shadowOffsetY;
-        filter = s.filter; imageSmoothingEnabled = s.imageSmoothingEnabled;
+        filter = s.filter;
         scissorActive = s.scissorActive; scissorX = s.scissorX; scissorY = s.scissorY;
         scissorW = s.scissorW; scissorH = s.scissorH;
         if (opChanged) applyBlendMode(globalCompositeOperation);
@@ -1384,7 +1342,6 @@
 
       fillRect(x, y, w, h) {
         if (w === 0 || h === 0) return;
-        // Full-canvas opaque clear (Evades prepareCanvas starts every frame here)
         if (
           !fillIsComplex &&
           !scissorActive &&
@@ -1404,10 +1361,7 @@
           frameFb = 0;
           frameStartMs = performance.now();
           syncViewport();
-          const r = (fillU32 & 255) / 255;
-          const g = ((fillU32 >>> 8) & 255) / 255;
-          const b = ((fillU32 >>> 16) & 255) / 255;
-          gl.clearColor(r, g, b, 1);
+          gl.clearColor((fillU32 & 255) / 255, ((fillU32 >>> 8) & 255) / 255, ((fillU32 >>> 16) & 255) / 255, 1);
           gl.clear(gl.COLOR_BUFFER_BIT);
           frameDrawCalls++;
           scheduleEndOfFrameFlush();
@@ -1454,11 +1408,8 @@
       arc(x, y, r, startAngle, endAngle, ccw) {
         if (r < 0) return;
         let sweep = ccw ? startAngle - endAngle : endAngle - startAngle;
-        if (sweep >= 6.28318 || sweep <= -6.28318) {
-          sweep = 6.2831853;
-        } else {
-          sweep = ((sweep % 6.2831853) + 6.2831853) % 6.2831853;
-        }
+        if (sweep >= 6.28318 || sweep <= -6.28318) sweep = 6.2831853;
+        else sweep = ((sweep % 6.2831853) + 6.2831853) % 6.2831853;
         const sa = ccw ? endAngle : startAngle;
         if (pathKind === 0) {
           pathKind = 1;
@@ -1509,17 +1460,10 @@
 
       fill() {
         if (pathKind === 0) return;
-        // Fast path: solid circle/arc
         if (pathKind === 1 && !needsFallback(fillIsComplex)) {
-          pushSdf(
-            arcX, arcY, arcR, 0,
-            m0, m1, m2, m3, tx, ty,
-            0, 0, arcStart, arcSweep,
-            applyAlpha(fillU32, globalAlpha), 0
-          );
+          pushSdf(arcX, arcY, arcR, 0, m0, m1, m2, m3, tx, ty, 0, 0, arcStart, arcSweep, applyAlpha(fillU32, globalAlpha), 0);
           return;
         }
-        // Fast path: radial-gradient circle (barrier aura, glow, dynamic lighting)
         if (
           pathKind === 1 &&
           fillGrad &&
@@ -1529,63 +1473,46 @@
           (filter === "none" || filter === "")
         ) {
           const ga = fillGrad._args;
-          const r0 = ga[2];
           const r1 = Math.max(ga[5], 0.001);
           const c0 = applyAlpha(fillGrad._stops[0].u32, globalAlpha);
           const c1 = applyAlpha(fillGrad._stops[fillGrad._stops.length - 1].u32, globalAlpha);
-          pushSdf(
-            arcX, arcY, arcR, 0,
-            m0, m1, m2, m3, tx, ty,
-            5, r0 / r1, arcStart, arcSweep,
-            c0, c1
-          );
+          pushSdf(arcX, arcY, arcR, 0, m0, m1, m2, m3, tx, ty, 5, ga[2] / r1, arcStart, arcSweep, c0, c1);
           return;
         }
-        // Fast path: solid rect
         if (pathKind === 2 && !needsFallback(fillIsComplex)) {
           pushSdf(
             rectX + rectW * 0.5, rectY + rectH * 0.5, Math.abs(rectW) * 0.5, Math.abs(rectH) * 0.5,
-            m0, m1, m2, m3, tx, ty,
-            2, 0, 0, 0,
-            applyAlpha(fillU32, globalAlpha), 0
+            m0, m1, m2, m3, tx, ty, 2, 0, 0, 0, applyAlpha(fillU32, globalAlpha), 0
           );
           return;
         }
-        // Fast path: simple polygon triangulation (zero fallback!)
         if (pathKind === 3 && !pathHasCurves && !needsFallback(fillIsComplex)) {
           fillSimplePolygons(applyAlpha(fillU32, globalAlpha));
           return;
         }
         computePathBB(shadowBlur * 2 + 6);
-        renderFallbackBox((c) => {
-          replayPathOn(c);
-          c.fill();
-        }, _bb.minX, _bb.minY, _bb.maxX, _bb.maxY);
+        renderFallbackBox((c) => { replayPathOn(c); c.fill(); }, _bb.minX, _bb.minY, _bb.maxX, _bb.maxY);
       },
 
       stroke() {
         if (pathKind === 0) return;
         if (pathKind === 1 && !needsFallback(strokeIsComplex)) {
-          pushSdf(
-            arcX, arcY, arcR, lineWidth,
-            m0, m1, m2, m3, tx, ty,
-            1, 0, arcStart, arcSweep,
-            applyAlpha(strokeU32, globalAlpha), 0
-          );
+          pushSdf(arcX, arcY, arcR, lineWidth, m0, m1, m2, m3, tx, ty, 1, 0, arcStart, arcSweep, applyAlpha(strokeU32, globalAlpha), 0);
           return;
         }
         if (pathKind === 2 && !needsFallback(strokeIsComplex)) {
           pushSdf(
             rectX + rectW * 0.5, rectY + rectH * 0.5, Math.abs(rectW) * 0.5, Math.abs(rectH) * 0.5,
-            m0, m1, m2, m3, tx, ty,
-            3, lineWidth, 0, 0,
-            applyAlpha(strokeU32, globalAlpha), 0
+            m0, m1, m2, m3, tx, ty, 3, lineWidth, 0, 0, applyAlpha(strokeU32, globalAlpha), 0
           );
           return;
         }
         if (pathKind === 3 && !pathHasCurves && !needsFallback(strokeIsComplex)) {
           const col = applyAlpha(strokeU32, globalAlpha);
-          const scaleAvg = 0.5 * (Math.hypot(m0, m1) + Math.hypot(m2, m3));
+          const scaleAvg =
+            m1 === 0 && m2 === 0
+              ? 0.5 * (Math.abs(m0) + Math.abs(m3))
+              : 0.5 * (Math.hypot(m0, m1) + Math.hypot(m2, m3));
           const worldLw = lineWidth * scaleAvg;
           let cx = 0, cy = 0, sx = 0, sy = 0, hasCur = false;
           let i = 0;
@@ -1597,20 +1524,12 @@
             } else if (op === 1) {
               const nx = pathOps[i++]; const ny = pathOps[i++];
               if (hasCur) {
-                const wx0 = m0 * cx + m2 * cy + tx;
-                const wy0 = m1 * cx + m3 * cy + ty;
-                const wx1 = m0 * nx + m2 * ny + tx;
-                const wy1 = m1 * nx + m3 * ny + ty;
-                pushSdf(wx0, wy0, wx1, wy1, 1, 0, 0, 1, 0, 0, 4, worldLw, 0, 0, col, 0);
+                pushSdf(m0 * cx + m2 * cy + tx, m1 * cx + m3 * cy + ty, m0 * nx + m2 * ny + tx, m1 * nx + m3 * ny + ty, 1, 0, 0, 1, 0, 0, 4, worldLw, 0, 0, col, 0);
               }
               cx = nx; cy = ny; hasCur = true;
             } else if (op === 2) {
               if (hasCur && (cx !== sx || cy !== sy)) {
-                const wx0 = m0 * cx + m2 * cy + tx;
-                const wy0 = m1 * cx + m3 * cy + ty;
-                const wx1 = m0 * sx + m2 * sy + tx;
-                const wy1 = m1 * sx + m3 * sy + ty;
-                pushSdf(wx0, wy0, wx1, wy1, 1, 0, 0, 1, 0, 0, 4, worldLw, 0, 0, col, 0);
+                pushSdf(m0 * cx + m2 * cy + tx, m1 * cx + m3 * cy + ty, m0 * sx + m2 * sy + tx, m1 * sx + m3 * sy + ty, 1, 0, 0, 1, 0, 0, 4, worldLw, 0, 0, col, 0);
                 cx = sx; cy = sy;
               }
             } else if (op === 3) {
@@ -1621,10 +1540,7 @@
           return;
         }
         computePathBB(lineWidth * 2 + shadowBlur * 2 + 6);
-        renderFallbackBox((c) => {
-          replayPathOn(c);
-          c.stroke();
-        }, _bb.minX, _bb.minY, _bb.maxX, _bb.maxY);
+        renderFallbackBox((c) => { replayPathOn(c); c.stroke(); }, _bb.minX, _bb.minY, _bb.maxX, _bb.maxY);
       },
 
       clip() {
@@ -1657,11 +1573,7 @@
         }
         if (dw === 0 || dh === 0 || sw === 0 || sh === 0) return;
 
-        const u0 = sx / entry.w;
-        const v0 = sy / entry.h;
-        const u1 = (sx + sw) / entry.w;
-        const v1 = (sy + sh) / entry.h;
-        pushTex(entry.tex, dx, dy, dw, dh, u0, v0, u1, v1, m0, m1, m2, m3, tx, ty, globalAlpha);
+        pushTex(entry.tex, dx, dy, dw, dh, sx / entry.w, sy / entry.h, (sx + sw) / entry.w, (sy + sh) / entry.h, m0, m1, m2, m3, tx, ty, globalAlpha);
       },
 
       fillText(text, x, y) {
