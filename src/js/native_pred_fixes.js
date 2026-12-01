@@ -47,7 +47,7 @@
       const s = gameState;
       if (!canFlush(s)) return;
       if (s.keys && s.previousKeys && typeof s.keys.difference === "function") {
-        if (s.keys.difference(s.previousKeys).length > 0 || s.mouseDown || s.hadMouseDown) {
+        if (s.keys.difference(s.previousKeys).length > 0) {
           try { s.processInputs(); } catch (_) {}
         }
       }
@@ -85,8 +85,6 @@
   });
   window.addEventListener("keydown", scheduleInputFlush, false);
   window.addEventListener("keyup", scheduleInputFlush, false);
-  window.addEventListener("mousedown", scheduleInputFlush, false);
-  window.addEventListener("mouseup", scheduleInputFlush, false);
   window.addEventListener("mousemove", onMouseMove, { passive: true });
 
   function hookRenderer(r) {
