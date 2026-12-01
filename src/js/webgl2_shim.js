@@ -740,12 +740,35 @@
     let fpsLastMs = frameStartMs;
     let flushPending = false;
 
+    const syncRing = [];
+    const syncTimes = [];
+
+    window.__CENT_GPU_READY = () => {
+      const now = performance.now();
+      while (syncRing.length > 0) {
+        const status = gl.getSyncParameter(syncRing[0], gl.SYNC_STATUS);
+        if (status === gl.SIGNALED || now - syncTimes[0] > 100) {
+          gl.deleteSync(syncRing.shift());
+          syncTimes.shift();
+        } else {
+          break;
+        }
+      }
+      return syncRing.length < 2;
+    };
+
     function scheduleEndOfFrameFlush() {
       if (flushPending) return;
       flushPending = true;
       queueMicrotask(() => {
         flushPending = false;
         flushAll();
+        const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        if (fence) {
+          gl.flush();
+          syncRing.push(fence);
+          syncTimes.push(performance.now());
+        }
         const now = performance.now();
         stats.frameMs = now - frameStartMs;
         stats.drawCalls = frameDrawCalls;

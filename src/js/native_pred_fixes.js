@@ -91,14 +91,19 @@
     if (o.renderer) rendererRef = o.renderer;
 
     const origRender = o.renderCanvas;
+    let bound;
     const wrapped = function () {
       if (!rendererRef && this.renderer) rendererRef = this.renderer;
+      if (typeof window.__CENT_GPU_READY === "function" && !window.__CENT_GPU_READY()) {
+        window.requestAnimationFrame(bound);
+        return;
+      }
       if (!this.gameState || (!this.gameState.disconnected && !this.gameState.initial)) {
         this.lastRenderedPacket = -1;
       }
       return origRender.call(this);
     };
-    const bound = wrapped.bind(o);
+    bound = wrapped.bind(o);
     wrapped.bind = () => bound;
     o.renderCanvas = wrapped;
   });
