@@ -152,7 +152,6 @@ fn main() -> anyhow::Result<()> {
 
     let mut builder = WebViewBuilder::with_web_context(&mut web_context)
         .with_background_color((0x33, 0x33, 0x33, 255))
-        .with_html("<body style='margin:0;background:#333'></body>")
         .with_devtools(cfg!(debug_assertions) || args.devtools)
         .with_initialization_script(&init_script)
         .with_ipc_handler(move |req: wry::http::Request<String>| {

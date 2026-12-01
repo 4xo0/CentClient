@@ -4,7 +4,7 @@ mod imp {
     use std::collections::{HashMap, HashSet};
     use std::ffi::c_void;
     use std::path::PathBuf;
-    use std::sync::{Mutex, OnceLock, RwLock};
+    use std::sync::{Mutex, OnceLock, RwLock, mpsc};
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, ICoreWebView2, ICoreWebView2_2,
         ICoreWebView2WebResourceRequestedEventArgs,
@@ -22,6 +22,7 @@ mod imp {
     use wry::WebViewExtWindows;
 
     static REFRESHED: OnceLock<Mutex<HashSet<u64>>> = OnceLock::new();
+    static REFRESH_TX: OnceLock<mpsc::Sender<(String, u64)>> = OnceLock::new();
     static MEM_CACHE: OnceLock<RwLock<HashMap<u64, (Vec<u8>, String)>>> = OnceLock::new();
 
     fn mem_cache() -> &'static RwLock<HashMap<u64, (Vec<u8>, String)>> {
@@ -272,40 +273,48 @@ mod imp {
         }
     }
 
-    fn spawn_background_refresh(url: String, key: u64) {
+    fn queue_background_refresh(url: String, key: u64) {
         let set = REFRESHED.get_or_init(|| Mutex::new(HashSet::new()));
-        if let Ok(mut guard) = set.lock() {
-            if !guard.insert(key) {
-                return;
-            }
+        if let Ok(mut guard) = set.lock()
+            && !guard.insert(key)
+        {
+            return;
         }
-        std::thread::spawn(move || {
-            let dir = cache_dir();
-            let _ = std::fs::create_dir_all(&dir);
-            let etag_path = dir.join(format!("{key:016x}.etag"));
-            let old_etag = std::fs::read_to_string(&etag_path).ok();
-
-            let Some((status, ct, new_etag, body)) = fetch_winhttp(&url, old_etag.as_deref()) else {
-                return;
-            };
-            if status != 200 || body.is_empty() {
-                return;
-            }
-            let patched = patch_bundle(&url, body);
-            if patched.is_empty() {
-                return;
-            }
-            let tmp_path = dir.join(format!("{key:016x}.tmp"));
-            let bin_path = dir.join(format!("{key:016x}.bin"));
-            let ct_path = dir.join(format!("{key:016x}.ct"));
-            if std::fs::write(&tmp_path, &patched).is_ok() {
-                let _ = std::fs::rename(&tmp_path, &bin_path);
-                let _ = std::fs::write(&ct_path, ct);
-                if let Some(tag) = new_etag {
-                    let _ = std::fs::write(&etag_path, tag);
+        let tx = REFRESH_TX.get_or_init(|| {
+            let (tx, rx) = mpsc::channel::<(String, u64)>();
+            std::thread::spawn(move || {
+                // Wait 5s so startup CPU/network stay 100% dedicated to loading the game.
+                std::thread::sleep(std::time::Duration::from_secs(5));
+                let dir = cache_dir();
+                let _ = std::fs::create_dir_all(&dir);
+                while let Ok((u, k)) = rx.recv() {
+                    let etag_path = dir.join(format!("{k:016x}.etag"));
+                    let old_etag = std::fs::read_to_string(&etag_path).ok();
+                    let Some((status, ct, new_etag, body)) = fetch_winhttp(&u, old_etag.as_deref()) else {
+                        continue;
+                    };
+                    if status != 200 || body.is_empty() {
+                        continue;
+                    }
+                    let patched = patch_bundle(&u, body);
+                    if patched.is_empty() {
+                        continue;
+                    }
+                    let tmp_path = dir.join(format!("{k:016x}.tmp"));
+                    let bin_path = dir.join(format!("{k:016x}.bin"));
+                    let ct_path = dir.join(format!("{k:016x}.ct"));
+                    if std::fs::write(&tmp_path, &patched).is_ok() {
+                        let _ = std::fs::rename(&tmp_path, &bin_path);
+                        let _ = std::fs::write(&ct_path, ct);
+                        if let Some(tag) = new_etag {
+                            let _ = std::fs::write(&etag_path, tag);
+                        }
+                    }
                 }
-            }
+            });
+            tx
         });
+        let _ = tx.send((url, key));
     }
 
     pub fn install(webview: &wry::WebView) {
@@ -322,9 +331,14 @@ mod imp {
         };
 
         let filter = HSTRING::from("https://evades.io/*");
+        let filter_ga = HSTRING::from("https://www.googletagmanager.com/*");
         unsafe {
             let _ = core.AddWebResourceRequestedFilter(
                 PCWSTR(filter.as_ptr()),
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+            );
+            let _ = core.AddWebResourceRequestedFilter(
+                PCWSTR(filter_ga.as_ptr()),
                 COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
             );
         }
@@ -352,48 +366,71 @@ mod imp {
                     return Ok(());
                 }
                 let url = unsafe { uri_raw.to_string().unwrap_or_default() };
+
+                if url.starts_with("https://www.googletagmanager.com/") {
+                    let ok = HSTRING::from("No Content");
+                    let hdr = HSTRING::from("Content-Type: application/javascript");
+                    unsafe {
+                        if let Ok(resp) = env.CreateWebResourceResponse(None, 204, PCWSTR(ok.as_ptr()), PCWSTR(hdr.as_ptr())) {
+                            let _ = args.SetResponse(&resp);
+                        }
+                    }
+                    return Ok(());
+                }
+
                 if !is_cacheable_url(&url) {
                     return Ok(());
                 }
 
                 let key = fnv1a64(&url);
-                spawn_background_refresh(url.clone(), key);
+                queue_background_refresh(url.clone(), key);
 
-                // Fast path: serve from preloaded RAM cache (0ms, zero disk I/O)
-                let cached = mem_cache()
-                    .read()
-                    .ok()
-                    .and_then(|m| m.get(&key).cloned())
-                    .or_else(|| {
-                        let dir = cache_dir();
-                        let bytes = std::fs::read(dir.join(format!("{key:016x}.bin"))).ok()?;
-                        if bytes.is_empty() {
-                            return None;
+                // Zero-copy serve directly from preloaded RAM cache while holding read guard.
+                if let Ok(map) = mem_cache().read()
+                    && let Some((bytes, ct)) = map.get(&key)
+                {
+                    let headers = HSTRING::from(format!(
+                        "Content-Type: {ct}\r\nCache-Control: public, max-age=31536000, immutable\r\nAccess-Control-Allow-Origin: *"
+                    ));
+                    let ok_reason = HSTRING::from("OK");
+                    unsafe {
+                        if let Some(stream) = SHCreateMemStream(Some(bytes))
+                            && let Ok(resp) = env.CreateWebResourceResponse(
+                                &stream,
+                                200,
+                                PCWSTR(ok_reason.as_ptr()),
+                                PCWSTR(headers.as_ptr()),
+                            )
+                        {
+                            let _ = args.SetResponse(&resp);
                         }
-                        let ct = std::fs::read_to_string(dir.join(format!("{key:016x}.ct")))
-                            .unwrap_or_else(|_| guess_content_type(&url).to_string());
-                        Some((bytes, ct))
-                    });
+                    }
+                    return Ok(());
+                }
 
-                let Some((bytes, ct)) = cached else {
+                // Fallback: disk cache (if preload thread is still mid-read on first ms)
+                let dir = cache_dir();
+                let Ok(bytes) = std::fs::read(dir.join(format!("{key:016x}.bin"))) else {
                     return Ok(());
                 };
-
+                if bytes.is_empty() {
+                    return Ok(());
+                }
+                let ct = std::fs::read_to_string(dir.join(format!("{key:016x}.ct")))
+                    .unwrap_or_else(|_| guess_content_type(&url).to_string());
                 let headers = HSTRING::from(format!(
                     "Content-Type: {ct}\r\nCache-Control: public, max-age=31536000, immutable\r\nAccess-Control-Allow-Origin: *"
                 ));
                 let ok_reason = HSTRING::from("OK");
-
                 unsafe {
-                    let Some(stream) = SHCreateMemStream(Some(&bytes)) else {
-                        return Ok(());
-                    };
-                    if let Ok(resp) = env.CreateWebResourceResponse(
-                        &stream,
-                        200,
-                        PCWSTR(ok_reason.as_ptr()),
-                        PCWSTR(headers.as_ptr()),
-                    ) {
+                    if let Some(stream) = SHCreateMemStream(Some(&bytes))
+                        && let Ok(resp) = env.CreateWebResourceResponse(
+                            &stream,
+                            200,
+                            PCWSTR(ok_reason.as_ptr()),
+                            PCWSTR(headers.as_ptr()),
+                        )
+                    {
                         let _ = args.SetResponse(&resp);
                     }
                 }
