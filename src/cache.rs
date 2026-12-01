@@ -219,11 +219,17 @@ mod imp {
             changed = true;
         }
 
-        // Revert continuous mousemove mid-tick flush if previously cached (keep WS send rate at safe 30Hz).
+        // Flick-only mid-tick mouse steering flush: fires at most 1x/server-tick and ONLY when
+        // cursor angle jumps >= 25deg (cos < 0.906) or speed-ramp changes >= 25%, keeping steady
+        // WS traffic at 30Hz while giving 0ms dodge-flick reaction.
         const PREV_NU_MM: &str = "this.x=(i.pageX-t.left)/r,this.y=(i.pageY-t.top)/r;if(!this.inputBlocked&&this.gameState&&!this.gameState.initial&&!this.gameState.disconnected&&!this.gameState.usingGamepad&&window.__CC_CAMERA){const a=pb.get();if(a.enableMouseMovement&&(a.toggleMouseMovement?this.mouseMovementToggled:this.isKeyTypeHeld(Fh.ENABLE_MOUSE_KEY))&&!this.isPointerOverButton()){const n=performance.now(),o=this.gameState.serverTickRate>0?500/this.gameState.serverTickRate:16;if(n-(this._ccLastMouseFlush||0)>=o){this._ccLastMouseFlush=n;const l=this.gameState.mouseDown;this.updateMouseDirection(this.gameState,window.__CC_CAMERA);const s=this.gameState.mouseDown;if(s&&(!l||l.x!==s.x||l.y!==s.y))this.gameState.processInputs()}}}}onMouseDown(e){";
         const ORIG_NU_MM: &str = "this.x=(i.pageX-t.left)/r,this.y=(i.pageY-t.top)/r}onMouseDown(e){";
+        const FLICK_NU_MM: &str = "this.x=(i.pageX-t.left)/r,this.y=(i.pageY-t.top)/r;if(!this.inputBlocked&&this.gameState&&!this.gameState.initial&&!this.gameState.disconnected&&!this.gameState.usingGamepad&&window.__CC_CAMERA){const a=pb.get();if(a.enableMouseMovement&&(a.toggleMouseMovement?this.mouseMovementToggled:this.isKeyTypeHeld(Fh.ENABLE_MOUSE_KEY))&&!this.isPointerOverButton()){const n=this.gameState.packetNumber;if(n!==this._ccFlickPkt){const l=this.gameState.mouseDown;this.updateMouseDirection(this.gameState,window.__CC_CAMERA);const s=this.gameState.mouseDown;if(s&&l){const d1=Math.hypot(l.x,l.y),d2=Math.hypot(s.x,s.y);if(d1>4&&d2>4&&(l.x*s.x+l.y*s.y)/(d1*d2)<.906||Math.abs(Math.min(1,d1/150)-Math.min(1,d2/150))>=.25){this._ccFlickPkt=n;this.gameState.processInputs()}}}}}}onMouseDown(e){";
         if s.contains(PREV_NU_MM) {
-            s = s.replacen(PREV_NU_MM, ORIG_NU_MM, 1);
+            s = s.replacen(PREV_NU_MM, FLICK_NU_MM, 1);
+            changed = true;
+        } else if s.contains(ORIG_NU_MM) {
+            s = s.replacen(ORIG_NU_MM, FLICK_NU_MM, 1);
             changed = true;
         }
 

@@ -193,7 +193,7 @@
       if (this.jitterWiden) {
         this.__ccIsLocal = true;
         this.jitterWiden = false;
-        if (this.tauMs > 55) this.tauMs = 55;
+        if (this.tauMs > 30) this.tauMs = 30;
       }
 
       const dt = Number.isFinite(frameDt) && frameDt > 0 ? Math.min(frameDt, 50) : 16.6667;
