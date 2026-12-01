@@ -140,6 +140,7 @@ fn main() -> anyhow::Result<()> {
     let window = WindowBuilder::new()
         .with_title(format!("CentClient {}", env!("CARGO_PKG_VERSION")))
         .with_inner_size(LogicalSize::new(1280.0, 720.0))
+        .with_visible(false)
         .with_fullscreen(cfg.fullscreen.then_some(Fullscreen::Borderless(None)))
         .build(&event_loop)?;
 
@@ -150,7 +151,8 @@ fn main() -> anyhow::Result<()> {
     let init_script = build_init_script(&cfg, &args);
 
     let mut builder = WebViewBuilder::with_web_context(&mut web_context)
-        .with_html("")
+        .with_background_color((0x33, 0x33, 0x33, 255))
+        .with_html("<body style='margin:0;background:#333'></body>")
         .with_devtools(cfg!(debug_assertions) || args.devtools)
         .with_initialization_script(&init_script)
         .with_ipc_handler(move |req: wry::http::Request<String>| {
@@ -182,6 +184,7 @@ fn main() -> anyhow::Result<()> {
     let webview = builder.build(&window)?;
     cache::install(&webview);
     webview.load_url(&args.url)?;
+    window.set_visible(true);
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;

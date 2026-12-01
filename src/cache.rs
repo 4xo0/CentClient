@@ -78,7 +78,8 @@ mod imp {
             return false;
         }
         let path = url.split('?').next().unwrap_or(url).to_ascii_lowercase();
-        path.ends_with(".js")
+        path == "https://evades.io/"
+            || path.ends_with(".js")
             || path.ends_with(".css")
             || path.ends_with(".png")
             || path.ends_with(".webp")
@@ -93,7 +94,9 @@ mod imp {
 
     fn guess_content_type(url: &str) -> &'static str {
         let p = url.split('?').next().unwrap_or(url).to_ascii_lowercase();
-        if p.ends_with(".js") {
+        if p == "https://evades.io/" {
+            "text/html; charset=utf-8"
+        } else if p.ends_with(".js") {
             "application/javascript; charset=utf-8"
         } else if p.ends_with(".css") {
             "text/css; charset=utf-8"
