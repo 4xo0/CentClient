@@ -94,7 +94,7 @@
     menuEl = document.createElement("div");
     menuEl.id = "tc-menu";
     menuEl.innerHTML =
-      `<div class="tc-hd"><b>tight-client</b><span>F9 menu · F11 fs</span></div>` +
+      `<div class="tc-hd"><b>tight-client</b><span>F8 bench · F9 menu · F11 fs</span></div>` +
       TOGGLES.map(
         ([id, key, label, tag]) =>
           `<label class="tc-row"><span>${label}${tag ? `<small>(${tag})</small>` : ""}</span>` +
@@ -151,8 +151,84 @@
     }, 250);
   }
 
+  let benchRec = false;
+  let benchLast = 0;
+  let benchStart = 0;
+  let benchDts = [];
+  let benchDc = 0;
+  let benchDcN = 0;
+  let benchEl = null;
+
+  function ensureBenchEl() {
+    if (benchEl) return benchEl;
+    benchEl = document.createElement("div");
+    benchEl.style.cssText =
+      "position:fixed;bottom:10px;left:10px;z-index:1000001;background:#09090b;" +
+      "color:#e4e4e7;border:1px solid #27272a;padding:6px 9px;" +
+      "font:11px/1.4 Consolas,ui-monospace,monospace;white-space:pre;display:none;";
+    document.body.appendChild(benchEl);
+    return benchEl;
+  }
+
+  function benchLoop(now) {
+    if (!benchRec) return;
+    if (benchLast > 0) {
+      const dt = now - benchLast;
+      if (dt > 0 && dt < 2000) benchDts.push(dt);
+      const g = window.__TIGHT_GL_STATS;
+      if (g?.active) { benchDc += g.drawCalls; benchDcN++; }
+    }
+    benchLast = now;
+    if ((benchDts.length & 15) === 0 && benchEl) {
+      const sec = ((now - benchStart) / 1000).toFixed(1);
+      const cur = benchDts.length ? Math.round(1000 / benchDts[benchDts.length - 1]) : 0;
+      benchEl.textContent = `BENCH REC ${sec}s | ${benchDts.length} frames | ~${cur} fps  (F8 stop)`;
+    }
+    requestAnimationFrame(benchLoop);
+  }
+
+  function toggleBench() {
+    const el = ensureBenchEl();
+    el.style.display = "block";
+    if (!benchRec) {
+      benchDts = []; benchDc = 0; benchDcN = 0; benchLast = 0;
+      benchStart = performance.now();
+      benchRec = true;
+      el.textContent = "BENCH REC 0.0s (F8 stop)";
+      requestAnimationFrame(benchLoop);
+      return;
+    }
+    benchRec = false;
+    if (benchDts.length < 10) { el.textContent = "BENCH: too few frames"; return; }
+    const s = benchDts.slice().sort((a, b) => a - b);
+    const pct = (p) => s[Math.min(s.length - 1, Math.floor(s.length * p))];
+    const total = benchDts.reduce((a, b) => a + b, 0);
+    const avgMs = total / benchDts.length;
+    const medMs = pct(0.5);
+    const p95Ms = pct(0.95);
+    const p99Ms = pct(0.99);
+    const maxMs = s[s.length - 1];
+    const avgFps = 1000 / avgMs;
+    const low1Fps = 1000 / p99Ms;
+    const stutters = benchDts.filter((d) => d > medMs * 2).length;
+    const env = window.__TIGHT_GL_STATS?.active ? "TightClient (WebGL2-SDF)" : "TightClient (Canvas2D)";
+    const avgDc = benchDcN > 0 ? (benchDc / benchDcN).toFixed(1) : "-";
+    const md = `| ${env} | ${avgFps.toFixed(1)} | ${low1Fps.toFixed(1)} | ${avgMs.toFixed(2)} ms | ${p99Ms.toFixed(2)} ms | ${maxMs.toFixed(1)} ms | ${stutters} | ${avgDc} |`;
+    el.textContent =
+      `${env} (${(total / 1000).toFixed(1)}s, ${benchDts.length} frames)\n` +
+      `avg: ${avgFps.toFixed(1)} fps (${avgMs.toFixed(2)}ms) | 1% low: ${low1Fps.toFixed(1)} fps (${p99Ms.toFixed(2)}ms)\n` +
+      `p95: ${p95Ms.toFixed(2)}ms | max: ${maxMs.toFixed(1)}ms | stutters(>2x): ${stutters} | dc: ${avgDc}\n` +
+      `[copied markdown row — F8 to record again]`;
+    console.log("[evades-bench]\n" + md);
+    try { navigator.clipboard.writeText(md); } catch (_) {}
+  }
+
   window.addEventListener("keydown", (e) => {
-    if (e.key === "F9") {
+    if (e.key === "F8") {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleBench();
+    } else if (e.key === "F9") {
       e.preventDefault();
       e.stopPropagation();
       if (menuEl) menuEl.style.display = menuEl.style.display === "none" ? "block" : "none";

@@ -417,7 +417,7 @@
       stencil: false,
       premultipliedAlpha: true,
       preserveDrawingBuffer: false,
-      desynchronized: true,
+      desynchronized: false,
       powerPreference: "high-performance",
     });
     if (!gl) return null;
