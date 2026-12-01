@@ -141,6 +141,13 @@ mod imp {
             s = s.replacen(OLD_TO_DATA_URL_MIN, NEW_TO_DATA_URL_MIN, 1);
         }
 
+        // Clamp Xg fractional-tick extrapolation against zone bounds & walls so enemies don't poke into walls before bouncing.
+        const OLD_XG_FRAC: &str = "const h=t-d;return h>0&&(s?s(e,h):(e.x+=e.vx*h,e.y+=e.vy*h)),e}";
+        const NEW_XG_FRAC: &str = "const h=t-d;if(h>0){if(s)s(e,h);else{e.x+=e.vx*h;e.y+=e.vy*h;if(f){const t=f.x+e.radius,r=f.x+f.width-e.radius,u=f.y+e.radius,v=f.y+f.height-e.radius;if(e.x<t)e.x=t;else if(e.x>r)e.x=r;if(e.y<u)e.y=u;else if(e.y>v)e.y=v}if(i.length>0){const w=zg(e.x,e.y,e.vx,e.vy,e.radius,i);if(w.hit){e.x=w.x;e.y=w.y}}}}return e}";
+        if s.contains(OLD_XG_FRAC) {
+            s = s.replacen(OLD_XG_FRAC, NEW_XG_FRAC, 1);
+        }
+
         s.into_bytes()
     }
 
