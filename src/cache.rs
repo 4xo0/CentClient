@@ -239,6 +239,55 @@ mod imp {
             changed = true;
         }
 
+        // 6. Hot-path GC & CPU rewrites (all run 1,000+ times/sec):
+        // 6a. Reuse per-entity scratch object in `getRenderPos()` (~1M heap allocs/sec -> 0).
+        const OLD_GRP: &str = "getRenderPos(){return void 0!==this.predictedX&&void 0!==this.predictedY?{x:this.predictedX,y:this.predictedY}:{x:this.x,y:this.y}}";
+        const NEW_GRP: &str = "getRenderPos(){const e=this._ccRp||(this._ccRp={x:0,y:0});return void 0!==this.predictedX&&void 0!==this.predictedY?(e.x=this.predictedX,e.y=this.predictedY):(e.x=this.x,e.y=this.y),e}";
+        if s.contains(OLD_GRP) {
+            s = s.replacen(OLD_GRP, NEW_GRP, 1);
+            changed = true;
+        }
+
+        // 6b. Viewport-cull offscreen enemies in `Ox.prototype.render` before alpha/effects/draw calls.
+        const OLD_ENEMY_RENDER: &str = "render(e,t){pb.get().enemiesOnMinimap?this.showOnMap=!0:this.showOnMap=!1,(this.isHarmless||this.grassHarmless||this.hidden)&&(e.globalAlpha=.4);const{x:r,y:i}=this.getRenderPos(),a=e=>this.predictedTimeLeft(e);";
+        const NEW_ENEMY_RENDER: &str = "render(e,t){this.showOnMap=!!pb.get().enemiesOnMinimap;const _p=this.getRenderPos(),r=_p.x,i=_p.y,_rad=t.toScale((void 0!==this.visualRadius?this.visualRadius:this.radius)+48),_sx=t.getX(r),_sy=t.getY(i);if(_sx+_rad<0||_sx-_rad>e.canvas.width||_sy+_rad<0||_sy-_rad>e.canvas.height)return;(this.isHarmless||this.grassHarmless||this.hidden)&&(e.globalAlpha=.4);const a=e=>this.predictedTimeLeft(e);";
+        if s.contains(OLD_ENEMY_RENDER) {
+            s = s.replacen(OLD_ENEMY_RENDER, NEW_ENEMY_RENDER, 1);
+            changed = true;
+        }
+
+        // 6c. Avoid per-enemy template-string `rgba(0, 0, 0, 10)` allocs for smart enemy outlines.
+        const OLD_OUTLINE: &str = "this.useSmartOutlines()?!wu()&&\"#000000\"!=this.color||\"#ffffff\"==this.color?e.strokeStyle=`rgba(0, 0, 0, ${r})`:e.strokeStyle=`rgba(255, 255, 255, ${r})`:";
+        const NEW_OUTLINE: &str = "this.useSmartOutlines()?!wu()&&\"#000000\"!=this.color||\"#ffffff\"==this.color?e.strokeStyle=r>=1?\"#000\":`rgba(0,0,0,${r})`:e.strokeStyle=r>=1?\"#fff\":`rgba(255,255,255,${r})`:";
+        if s.contains(OLD_OUTLINE) {
+            s = s.replacen(OLD_OUTLINE, NEW_OUTLINE, 1);
+            changed = true;
+        }
+
+        // 6d. Eliminate per-frame `Object.values()`, `.filter()`, and closure allocs in `renderSortedEntities`.
+        const OLD_RSE: &str = "renderSortedEntities(e){const t=Object.values(e.entities),r=e.self&&e.self.id,i=e=>!(e.entityType!==Dh.EntityType.POLLINATE_PROJECTILE||e.sourceEntityId!==r),a=Boolean(e.predictedArea&&e.predictedAreaEntity);for(let r=0;r<t.length;r++)i(t[r])&&t[r].predict(e);for(let r=0;r<t.length;r++)if(!i(t[r])){if(a&&!this.isSelfEntity(e,t[r]))continue;t[r].predict(e)}const n=this.sortEntitiesByZIndex(t);this.renderEntities(n.filter((t=>!t.skipRender&&!(a&&!this.isSelfEntity(e,t)))))}";
+        const NEW_RSE: &str = "renderSortedEntities(e){let t=this._ccEntList;if(this._ccEntPkt!==e.packetNumber||!t){t=t||(this._ccEntList=[]),t.length=0;const m=e.entities;for(const k in m)t.push(m[k]);this._ccEntPkt=e.packetNumber}const r=e.self&&e.self.id,a=Boolean(e.predictedArea&&e.predictedAreaEntity),p=Dh.EntityType.POLLINATE_PROJECTILE;for(let o=0;o<t.length;o++){const u=t[o];u.entityType===p&&u.sourceEntityId===r&&u.predict(e)}for(let o=0;o<t.length;o++){const u=t[o];if(u.entityType===p&&u.sourceEntityId===r)continue;if(a&&!this.isSelfEntity(e,u))continue;u.predict(e)}const n=this.sortEntitiesByZIndex(t),v=this._ccVisList||(this._ccVisList=[]);v.length=0;for(let o=0;o<n.length;o++){const u=n[o];u.skipRender||a&&!this.isSelfEntity(e,u)||v.push(u)}this.renderEntities(v)}";
+        if s.contains(OLD_RSE) {
+            s = s.replacen(OLD_RSE, NEW_RSE, 1);
+            changed = true;
+        }
+
+        // 6e. Stop touching DOM `.style.visibility` 2,000x/sec in `prepareCanvas`/`hideUI`.
+        const OLD_UI_VIS: &str = "hideUI(){this.chat.style.visibility=\"hidden\",this.leaderboard.style.visibility=\"hidden\"}prepareCanvas(e){this.chat.style.visibility=\"visible\",this.leaderboard.style.visibility=\"visible\",";
+        const NEW_UI_VIS: &str = "hideUI(){this._ccUiVis!==!1&&(this._ccUiVis=!1,this.chat.style.visibility=\"hidden\",this.leaderboard.style.visibility=\"hidden\")}prepareCanvas(e){this._ccUiVis!==!0&&(this._ccUiVis=!0,this.chat.style.visibility=\"visible\",this.leaderboard.style.visibility=\"visible\"),";
+        if s.contains(OLD_UI_VIS) {
+            s = s.replacen(OLD_UI_VIS, NEW_UI_VIS, 1);
+            changed = true;
+        }
+
+        // 6f. Eliminate per-frame 10-element array + iterator allocation in `renderHUD`.
+        const OLD_HUD: &str = "renderHUD(e){const t=[e.directionalIndicatorHud,e.titleText,e.overlayText,e.minimap,e.map,e.xpBar,e.heroInfoCard,e.areaInfo,e.mobileControls,e.performanceStats];for(const r of t)r.render(this.context,this.camera,e);";
+        const NEW_HUD: &str = "renderHUD(e){const c=this.context,m=this.camera;e.directionalIndicatorHud.render(c,m,e),e.titleText.render(c,m,e),e.overlayText.render(c,m,e),e.minimap.render(c,m,e),e.map.render(c,m,e),e.xpBar.render(c,m,e),e.heroInfoCard.render(c,m,e),e.areaInfo.render(c,m,e),e.mobileControls.render(c,m,e),e.performanceStats.render(c,m,e);";
+        if s.contains(OLD_HUD) {
+            s = s.replacen(OLD_HUD, NEW_HUD, 1);
+            changed = true;
+        }
+
         (s.into_bytes(), changed)
     }
 
