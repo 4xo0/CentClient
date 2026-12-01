@@ -91,6 +91,12 @@
     let bound;
     let lastLoading = false;
     let lastFrameMs = 0;
+    let yieldPort = null;
+    if (typeof MessageChannel === "function") {
+      const ch = new MessageChannel();
+      ch.port1.onmessage = () => bound();
+      yieldPort = ch.port2;
+    }
     const wrapped = function () {
       if (!rendererRef && this.renderer) {
         rendererRef = this.renderer;
@@ -107,15 +113,18 @@
       const cap = Number(cfg.fps_cap) || 0;
       if (cap > 0) {
         const interval = 1000 / cap;
-        let now = performance.now();
+        const now = performance.now();
         const target = lastFrameMs + interval;
-        if (now < target) {
-          const rem = target - now;
-          if (rem > 2.5) {
-            setTimeout(bound, Math.floor(rem - 1.5));
-            return;
+        const rem = target - now;
+        if (rem > 0.35) {
+          if (rem >= 1.8) {
+            setTimeout(bound, Math.floor(rem - 0.8));
+          } else if (yieldPort) {
+            yieldPort.postMessage(null);
+          } else {
+            setTimeout(bound, 0);
           }
-          while ((now = performance.now()) < target) {}
+          return;
         }
         lastFrameMs = now - lastFrameMs > interval * 2 ? now : target;
       }

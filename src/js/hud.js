@@ -230,8 +230,21 @@
     }, 250);
 
     const appRoot = document.getElementById("app") || document.body;
-    const obs = new MutationObserver(() => {
-      if (appRoot.querySelector(".settings-categories")) injectNativeSettingsTab();
+    const obs = new MutationObserver((mutations) => {
+      if (document.getElementById("cc-settings-panel")) return;
+      for (let i = 0; i < mutations.length; i++) {
+        const m = mutations[i];
+        if (!m.addedNodes.length) continue;
+        const tgt = m.target;
+        if (tgt && (tgt.id === "chat" || tgt.id === "leaderboard" || tgt.closest?.("#chat,#leaderboard"))) continue;
+        for (let j = 0; j < m.addedNodes.length; j++) {
+          const n = m.addedNodes[j];
+          if (n.nodeType === 1 && (n.classList?.contains("settings-categories") || n.querySelector?.(".settings-categories"))) {
+            injectNativeSettingsTab();
+            return;
+          }
+        }
+      }
     });
     obs.observe(appRoot, { childList: true, subtree: true });
     injectNativeSettingsTab();

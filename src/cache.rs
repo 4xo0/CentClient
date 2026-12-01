@@ -287,6 +287,53 @@ mod imp {
             changed = true;
         }
 
+        // 7. Prevent mid-tick keyboard/click flushes from poisoning `Zb.rttFloorMs`.
+        const OLD_REC_PUSH: &str = "this.commandHistory.push({seq:e.sequence,x:i?r.x:null,y:i?r.y:null,active:i,keys:e.keys?e.keys.slice():[],heldKeys:a,time:performance.now()})";
+        const NEW_REC_PUSH: &str = "this.commandHistory.push({seq:e.sequence,x:i?r.x:null,y:i?r.y:null,active:i,keys:e.keys?e.keys.slice():[],heldKeys:a,time:performance.now(),mid:!window.__CC_IN_PAYLOAD})";
+        if s.contains(OLD_REC_PUSH) {
+            s = s.replacen(OLD_REC_PUSH, NEW_REC_PUSH, 1);
+            changed = true;
+        }
+
+        const OLD_ACK_FIND: &str = "const t=this.commandHistory.find((t=>t.seq===e));if(t){";
+        const NEW_ACK_FIND: &str = "const t=this.commandHistory.find((t=>t.seq===e));if(t&&!t.mid){";
+        if s.contains(OLD_ACK_FIND) {
+            s = s.replacen(OLD_ACK_FIND, NEW_ACK_FIND, 1);
+            changed = true;
+        }
+
+        const OLD_ONPAYLOAD_PROC: &str = "nu.update(this.gameState,this.renderer.camera),a=window.performance.now(),this.gameState.processInputs(),Zb.markFrame()";
+        const NEW_ONPAYLOAD_PROC: &str = "nu.update(this.gameState,this.renderer.camera),a=window.performance.now(),window.__CC_IN_PAYLOAD=!0,this.gameState.processInputs(),window.__CC_IN_PAYLOAD=!1,Zb.markFrame()";
+        if s.contains(OLD_ONPAYLOAD_PROC) {
+            s = s.replacen(OLD_ONPAYLOAD_PROC, NEW_ONPAYLOAD_PROC, 1);
+            changed = true;
+        }
+
+        // 8. Fix `renderEntitiesEffects`: cull with predicted `getRenderPos()` instead of raw server `t.x, t.y`,
+        //    and reuse pooled map/arrays when `effectBlending` is on (0 allocs/frame).
+        const OLD_REE: &str = "renderEntitiesEffects(e){const t=this.context.fillStyle,r=this.context,i=r.canvas.width,a=r.canvas.height;if(pb.get().effectBlending){const t={};for(const r of e)for(const e of r.getEffectConfigs())e.internal||null===e.fillColor||(t[e.fillColor]||(t[e.fillColor]=[]),t[e.fillColor].push({entity:r,effectConfig:e}));for(const e in t){r.fillStyle=e,r.beginPath();for(const{entity:i,effectConfig:a}of t[e])i.addEffectPath(r,this.camera,a);r.closePath(),r.fill()}}else for(const t of e){const e=t.getEffectConfigs();if(e&&0!==e.length)for(const n of e){if(n.internal||null===n.fillColor)continue;const e=this.camera.toScale(n.internal?t.radius:n.radius),o=this.camera.getX(t.x),l=this.camera.getY(t.y);o+e<0||o-e>i||l+e<0||l-e>a||(r.beginPath(),t.addEffectPath(r,this.camera,n),r.fillStyle=n.fillColor,r.fill(),r.closePath())}}this.context.fillStyle=t}";
+        const NEW_REE: &str = "renderEntitiesEffects(e){const t=this.context.fillStyle,r=this.context,i=r.canvas.width,a=r.canvas.height,c=this.camera;if(pb.get().effectBlending){const m=this._ccEffMap||(this._ccEffMap=new Map),k=this._ccEffKeys||(this._ccEffKeys=[]);for(let u=0;u<k.length;u++)m.get(k[u]).length=0;k.length=0;for(let u=0;u<e.length;u++){const o=e[u],l=o.getEffectConfigs();if(!l||0===l.length)continue;for(let s=0;s<l.length;s++){const f=l[s];if(f.internal||null===f.fillColor)continue;let d=m.get(f.fillColor);void 0===d&&(d=[],m.set(f.fillColor,d)),0===d.length&&k.push(f.fillColor),d.push(o,f)}}for(let u=0;u<k.length;u++){const o=k[u],l=m.get(o);r.fillStyle=o,r.beginPath();for(let s=0;s<l.length;s+=2)l[s].addEffectPath(r,c,l[s+1]);r.closePath(),r.fill()}}else for(let u=0;u<e.length;u++){const o=e[u],l=o.getEffectConfigs();if(l&&0!==l.length){const s=o.getRenderPos(),f=c.getX(s.x),d=c.getY(s.y);for(let h=0;h<l.length;h++){const n=l[h];if(n.internal||null===n.fillColor)continue;const p=c.toScale(n.radius);f+p<0||f-p>i||d+p<0||d-p>a||(r.beginPath(),o.addEffectPath(r,c,n),r.fillStyle=n.fillColor,r.fill(),r.closePath())}}}this.context.fillStyle=t}";
+        if s.contains(OLD_REE) {
+            s = s.replacen(OLD_REE, NEW_REE, 1);
+            changed = true;
+        }
+
+        // 9. Zero-alloc `wg.prototype.apply()` (reuses per-smoother `_ccOut` object, ~300k allocs/sec -> 0).
+        const OLD_WG_APPLY: &str = "apply(e,t,r,i,a,n,o=!1){if(!Number.isFinite(e)||!Number.isFinite(t))return{x:e,y:t};if(void 0===this.dispX||void 0===this.dispY)return this.dispX=e,this.dispY=t,this.lastVx=r,this.lastVy=i,{x:e,y:t};const l=a/Eb(),s=this.dispX+r*l,f=this.dispY+i*l,d=e-s,h=t-f,c=Math.hypot(d,h),b=d*this.lastVx+h*this.lastVy;this.lastVx=r,this.lastVy=i;const u=Math.hypot(r,i),g=Math.max(u,n),p=g*this.snapFactor;let m=this.hardSnapFactor;this.jitterWiden&&Bb()>8&&(m*=2);const y=g*m;if(c>y)return this.dispX=e,this.dispY=t,{x:e,y:t};if(o&&b<0){const e=u*l+g,t=c>1e-9?Math.min(1,e/c):1;return this.dispX=s+d*t,this.dispY=f+h*t,{x:this.dispX,y:this.dispY}}if(c<=p)return this.dispX=e,this.dispY=t,{x:e,y:t};const x=1-Math.exp(-a/this.tauMs),_=y-p,v=_>0?(c-p)/_:0,k=x+Math.max(0,Math.min(1,v))*(1-x);return this.dispX=s+d*k,this.dispY=f+h*k,{x:this.dispX,y:this.dispY}}";
+        const NEW_WG_APPLY: &str = "apply(e,t,r,i,a,n,o=!1){const w=this._ccOut||(this._ccOut={x:0,y:0});if(!Number.isFinite(e)||!Number.isFinite(t))return w.x=e,w.y=t,w;if(void 0===this.dispX||void 0===this.dispY)return this.dispX=e,this.dispY=t,this.lastVx=r,this.lastVy=i,w.x=e,w.y=t,w;const l=a/Eb(),s=this.dispX+r*l,f=this.dispY+i*l,d=e-s,h=t-f,c=Math.hypot(d,h),b=d*this.lastVx+h*this.lastVy;this.lastVx=r,this.lastVy=i;const u=Math.hypot(r,i),g=Math.max(u,n),p=g*this.snapFactor;let m=this.hardSnapFactor;this.jitterWiden&&Bb()>8&&(m*=2);const y=g*m;if(c>y)return this.dispX=e,this.dispY=t,w.x=e,w.y=t,w;if(o&&b<0){const e=u*l+g,t=c>1e-9?Math.min(1,e/c):1;return this.dispX=s+d*t,this.dispY=f+h*t,w.x=this.dispX,w.y=this.dispY,w}if(c<=p)return this.dispX=e,this.dispY=t,w.x=e,w.y=t,w;const x=1-Math.exp(-a/this.tauMs),_=y-p,v=_>0?(c-p)/_:0,k=x+Math.max(0,Math.min(1,v))*(1-x);return this.dispX=s+d*k,this.dispY=f+h*k,w.x=this.dispX,w.y=this.dispY,w}";
+        if s.contains(OLD_WG_APPLY) {
+            s = s.replacen(OLD_WG_APPLY, NEW_WG_APPLY, 1);
+            changed = true;
+        }
+
+        // 10. Skip `updateChat` `Object.values` + `Set` + `localeCompare` sort 30x/sec when chat/player count is unchanged.
+        const OLD_UCHAT: &str = "updateChat(e,t){const r=Object.values(e||{}),i=[...new Set(r.map((e=>e.name)).filter(Boolean))].sort(((e,t)=>e.localeCompare(t))),a=this.state.chatProps.playerNames||[],n=a.length===i.length&&a.every(((e,t)=>e===i[t]));if(null===t)return void this.setState({chatProps:{...this.initialChatProps(),playerNames:i}});if(void 0===t)return void(n||this.setState({chatProps:{...this.state.chatProps,playerNames:i}}));";
+        const NEW_UCHAT: &str = "updateChat(e,t){if(void 0===t){let c=0,h=0;if(e)for(const k in e){c++;const s=e[k]?.name;if(s)for(let j=0;j<s.length;j++)h=(h*31+s.charCodeAt(j))|0}if(c===this._ccChatCnt&&h===this._ccChatHash)return;this._ccChatCnt=c,this._ccChatHash=h}const r=Object.values(e||{}),i=[...new Set(r.map((e=>e.name)).filter(Boolean))].sort(((e,t)=>e.localeCompare(t))),a=this.state.chatProps.playerNames||[],n=a.length===i.length&&a.every(((e,t)=>e===i[t]));if(null===t)return void this.setState({chatProps:{...this.initialChatProps(),playerNames:i}});if(void 0===t)return void(n||this.setState({chatProps:{...this.state.chatProps,playerNames:i}}));";
+        if s.contains(OLD_UCHAT) {
+            s = s.replacen(OLD_UCHAT, NEW_UCHAT, 1);
+            changed = true;
+        }
+
         (s.into_bytes(), changed)
     }
 
