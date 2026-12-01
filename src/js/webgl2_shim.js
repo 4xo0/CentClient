@@ -167,7 +167,7 @@
 
   // Unified uber-shader:
   //   0 fill circle, 1 stroke circle, 2 fill rect, 3 stroke rect,
-  //   4 line segment, 5 radial-grad circle, 6 textured quad (16-slot uTex)
+  //   4 line segment, 5 radial-grad circle, 6 textured quad, 7 tinted glyph quad
   const UBER_VS = `#version 300 es
   precision highp float;
 
@@ -206,6 +206,16 @@
       vParams = vec4(aAux.y, 0.0, mode, 0.0);
       vAngles = vec2(0.0);
       vSlot = int(aAux.z + 0.5);
+      if (mode > 6.5) {
+        uint c = floatBitsToUint(aAux.y);
+        vColor = vec4(float(c & 255u), float((c >> 8u) & 255u), float((c >> 16u) & 255u), float((c >> 24u) & 255u)) / 255.0;
+      } else {
+        vColor = aColor;
+      }
+      vColor2 = aColor2;
+      vec2 clip = (worldPos / uViewport) * 2.0 - 1.0;
+      gl_Position = vec4(clip.x, -clip.y, 0.0, 1.0);
+      return;
     } else {
       float scaleX = length(aMat.xy);
       float scaleY = length(aMat.zw);
@@ -297,7 +307,12 @@
         case 14: texel = texture(uTex[14], vLocal); break;
         default: texel = texture(uTex[15], vLocal); break;
       }
-      outColor = texel * vParams.x;
+      if (mode > 6.5) {
+        float a = vColor.a * texel.a;
+        outColor = vec4(vColor.rgb * a, a);
+      } else {
+        outColor = texel * vParams.x;
+      }
       return;
     }
 
@@ -592,8 +607,8 @@
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, ATLAS_SIZE, ATLAS_SIZE, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     }
 
-    function getTextGlyph(text, font, style, isStroke, lineWidth) {
-      const key = (isStroke ? "S|" : "F|") + font + "|" + style + "|" + (isStroke ? lineWidth : 0) + "|" + text;
+    function getTextGlyph(text, font, isStroke, lineWidth) {
+      const key = (isStroke ? "S|" : "F|") + font + "|" + (isStroke ? lineWidth : 0) + "|" + text;
       const hit = atlasMap.get(key);
       if (hit) return hit;
 
@@ -631,12 +646,12 @@
       glyphCtx.textAlign = "left";
       glyphCtx.textBaseline = "alphabetic";
       if (isStroke) {
-        glyphCtx.strokeStyle = style;
+        glyphCtx.strokeStyle = "#ffffff";
         glyphCtx.lineWidth = lineWidth;
         glyphCtx.lineJoin = "round";
         glyphCtx.strokeText(text, pad, pad + ascent);
       } else {
-        glyphCtx.fillStyle = style;
+        glyphCtx.fillStyle = "#ffffff";
         glyphCtx.fillText(text, pad, pad + ascent);
       }
 
@@ -834,6 +849,58 @@
       instF32[o + 9] = ty;
       instF32[o + 10] = 6;
       instF32[o + 11] = alpha;
+      instF32[o + 12] = slot;
+      instF32[o + 13] = 0;
+      instU32[o + 14] = uv0Packed;
+      instU32[o + 15] = uv1Packed;
+      instCount++;
+      frameTex++;
+      scheduleEndOfFrameFlush();
+    }
+
+    function pushGlyphPacked(tex, dx, dy, dw, dh, uv0Packed, uv1Packed, m0, m1, m2, m3, tx, ty, colU32) {
+      if (m1 === 0 && m2 === 0 && lastW > 0) {
+        const x0 = m0 * dx + tx;
+        const x1 = m0 * (dx + dw) + tx;
+        const y0 = m3 * dy + ty;
+        const y1 = m3 * (dy + dh) + ty;
+        if ((x0 < 0 && x1 < 0) || (x0 > lastW && x1 > lastW) || (y0 < 0 && y1 < 0) || (y0 > lastH && y1 > lastH)) {
+          return;
+        }
+      }
+
+      if (polyVertCount > 0) flushPoly();
+      let slot = -1;
+      for (let i = 0; i < activeTexCount; i++) {
+        if (activeTextures[i] === tex) {
+          slot = i;
+          break;
+        }
+      }
+      if (slot === -1) {
+        if (activeTexCount >= 16 || instCount >= MAX_INST) flushUber();
+        slot = activeTexCount;
+        activeTextures[activeTexCount++] = tex;
+      } else if (instCount >= MAX_INST) {
+        flushUber();
+        slot = 0;
+        activeTextures[0] = tex;
+        activeTexCount = 1;
+      }
+
+      const o = instCount * INST_STRIDE_F32;
+      instF32[o] = dx;
+      instF32[o + 1] = dy;
+      instF32[o + 2] = dw;
+      instF32[o + 3] = dh;
+      instF32[o + 4] = m0;
+      instF32[o + 5] = m1;
+      instF32[o + 6] = m2;
+      instF32[o + 7] = m3;
+      instF32[o + 8] = tx;
+      instF32[o + 9] = ty;
+      instF32[o + 10] = 7;
+      instU32[o + 11] = colU32;
       instF32[o + 12] = slot;
       instF32[o + 13] = 0;
       instU32[o + 14] = uv0Packed;
@@ -1111,14 +1178,15 @@
     }
 
     const _charGlyphs = [];
-    function drawTextBatched(str, x, y, style, isStroke, lw) {
+    function drawTextBatched(str, x, y, colU32, isStroke, lw) {
+      const tint = applyAlpha(colU32, globalAlpha);
       if (isAscii(str)) {
         let totalW = 0;
         let maxAscent = 0;
         let maxDescent = 0;
         _charGlyphs.length = str.length;
         for (let i = 0; i < str.length; i++) {
-          const g = getTextGlyph(str[i], font, style, isStroke, lw);
+          const g = getTextGlyph(str[i], font, isStroke, lw);
           _charGlyphs[i] = g;
           if (g) {
             totalW += g.advW;
@@ -1139,14 +1207,14 @@
           const g = _charGlyphs[i];
           if (!g) continue;
           if (str.charCodeAt(i) !== 32) {
-            pushTexPacked(atlasTex, curX - g.pad, baseY - g.pad - g.ascent, g.w, g.h, g.uv0, g.uv1, m0, m1, m2, m3, tx, ty, globalAlpha);
+            pushGlyphPacked(atlasTex, curX - g.pad, baseY - g.pad - g.ascent, g.w, g.h, g.uv0, g.uv1, m0, m1, m2, m3, tx, ty, tint);
           }
           curX += g.advW;
         }
         return;
       }
 
-      const g = getTextGlyph(str, font, style, isStroke, lw);
+      const g = getTextGlyph(str, font, isStroke, lw);
       if (!g) return;
       let ox = x - g.pad;
       if (textAlign === "center") ox -= g.advW * 0.5;
@@ -1155,7 +1223,7 @@
       if (textBaseline === "middle") oy += (g.ascent - g.descent) * 0.5;
       else if (textBaseline === "top" || textBaseline === "hanging") oy += g.ascent;
       else if (textBaseline === "bottom" || textBaseline === "ideographic") oy -= g.descent;
-      pushTexPacked(atlasTex, ox, oy, g.w, g.h, g.uv0, g.uv1, m0, m1, m2, m3, tx, ty, globalAlpha);
+      pushGlyphPacked(atlasTex, ox, oy, g.w, g.h, g.uv0, g.uv1, m0, m1, m2, m3, tx, ty, tint);
     }
 
     const ctx = {
@@ -1570,7 +1638,7 @@
           renderFallbackBox((c) => c.fillText(str, x, y), _bb.minX, _bb.minY, _bb.maxX, _bb.maxY);
           return;
         }
-        drawTextBatched(str, x, y, fillStyle, false, 0);
+        drawTextBatched(str, x, y, fillU32, false, 0);
       },
 
       strokeText(text, x, y) {
@@ -1584,7 +1652,7 @@
           renderFallbackBox((c) => c.strokeText(str, x, y), _bb.minX, _bb.minY, _bb.maxX, _bb.maxY);
           return;
         }
-        drawTextBatched(str, x, y, strokeStyle, true, lineWidth);
+        drawTextBatched(str, x, y, strokeU32, true, lineWidth);
       },
 
       measureText(text) {

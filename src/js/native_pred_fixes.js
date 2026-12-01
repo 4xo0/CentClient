@@ -35,8 +35,12 @@
     return Boolean(s && !s.disconnected && !s.initial && s.self?.entity);
   }
 
-  function scheduleInputFlush() {
+  function scheduleInputFlush(ev) {
     if (keyFlushPending || !gameState) return;
+    const tag = document.activeElement?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA") return;
+    // Don't mid-tick flush on upgrade hotkeys (1-6) so commandHistory stays 1:1 with server ticks.
+    if (ev && ev.key >= "1" && ev.key <= "6") return;
     keyFlushPending = true;
     queueMicrotask(() => {
       keyFlushPending = false;
