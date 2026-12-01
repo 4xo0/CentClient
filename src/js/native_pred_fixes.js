@@ -92,8 +92,14 @@
 
     const origRender = o.renderCanvas;
     let bound;
+    let lastLoading = false;
     const wrapped = function () {
       if (!rendererRef && this.renderer) rendererRef = this.renderer;
+      const loading = Boolean(!this.state?.selectingHero && this.gameState && !this.gameState.disconnected && this.gameState.initial);
+      if (loading !== lastLoading) {
+        lastLoading = loading;
+        window.__CENT_SET_LOADING?.(loading);
+      }
       if (typeof window.__CENT_GPU_READY === "function" && !window.__CENT_GPU_READY()) {
         window.requestAnimationFrame(bound);
         return;

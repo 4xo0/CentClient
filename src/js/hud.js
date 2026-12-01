@@ -65,6 +65,13 @@
     #cc-menu button{flex:1;background:#18181b;color:#e4e4e7;border:1px solid #3f3f46;
       padding:5px;font:11px Consolas,monospace;cursor:pointer}
     #cc-menu button:hover{background:#27272a}
+    #cc-loader{position:fixed;inset:0;z-index:999990;background:#333333;display:flex;
+      align-items:center;justify-content:center;pointer-events:none;
+      opacity:0;visibility:hidden;transition:opacity .12s ease,visibility .12s ease}
+    #cc-loader.on{opacity:1;visibility:visible}
+    #cc-loader i{width:28px;height:28px;border:2px solid rgba(255,255,255,.14);
+      border-top-color:rgba(255,255,255,.78);border-radius:50%;animation:cc-spin .7s linear infinite}
+    @keyframes cc-spin{to{transform:rotate(360deg)}}
   `;
 
   const TOGGLES = [
@@ -78,6 +85,13 @@
 
   let hudEl = null;
   let menuEl = null;
+  let loaderEl = null;
+  let pendingLoading = false;
+
+  window.__CENT_SET_LOADING = (active) => {
+    pendingLoading = Boolean(active);
+    if (loaderEl) loaderEl.classList.toggle("on", pendingLoading);
+  };
 
   function mount() {
     if (!document.body || hudEl) return;
@@ -85,6 +99,12 @@
     const style = document.createElement("style");
     style.textContent = CSS;
     (document.head || document.documentElement).appendChild(style);
+
+    loaderEl = document.createElement("div");
+    loaderEl.id = "cc-loader";
+    loaderEl.innerHTML = "<i></i>";
+    if (pendingLoading) loaderEl.classList.add("on");
+    document.body.appendChild(loaderEl);
 
     hudEl = document.createElement("div");
     hudEl.id = "cc-hud";
