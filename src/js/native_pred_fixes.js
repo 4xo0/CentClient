@@ -151,6 +151,18 @@
     o.renderCanvas = wrapped;
   });
 
+  // Ahead (+1 tick) mode: shifts player, enemies (with native Xg zone/wall bounces),
+  // projectiles, and timers forward by +1 tick in lockstep.
+  watch("commandHistory", (o) => typeof o.getExtrapolateLeadTicks === "function", (zb) => {
+    if (zb.__ccAhead) return;
+    zb.__ccAhead = true;
+    const origLead = zb.getExtrapolateLeadTicks;
+    zb.getExtrapolateLeadTicks = function (rttMs, tickMs) {
+      const base = origLead.call(this, rttMs, tickMs);
+      return this.isEnabled() ? Math.min(base + 1, 120) : base;
+    };
+  });
+
   // Cap `HM` (native FPS HUD) pingSamples array so it doesn't grow to 1000+ entries & O(N) shift/reduce every frame.
   watch("pingSamples", (o) => typeof o.render === "function" && Array.isArray(o.frameIntervals), (o) => {
     if (o.__ccHmPatched) return;
