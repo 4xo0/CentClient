@@ -175,6 +175,16 @@ mod imp {
             s = s.replacen(OLD_DY, NEW_DY, 1);
         }
 
+        // Fix VoidCrawlerEnemy (`RN`) prediction to match TASC:
+        // 1. Set speed = lurchSpeed / 4 on the first prepare tick (tp===0 && tl===0).
+        // 2. Use rounded integer tick counts (phaseTicks = round(300 / tickTime)) to avoid float32 early-phase drift.
+        // 3. Don't home while frozen/petrified (t.slow <= 0).
+        const OLD_VC: &str = "initStep(e,t){e.timePreparing=Number.isFinite(this.timePreparing)?this.timePreparing:0,e.timeLurching=Number.isFinite(this.timeLurching)?this.timeLurching:0,e.angle=t.pred.angle,e.lurchSpeed=t.pred.lurchSpeed,e.slow=Jg(this),e.speed=Math.hypot(e.vx,e.vy)/(e.slow>0?e.slow:1),e.angleIncrement=t.tickTime/1e3*1.5,!0===this.reduced&&(e.angleIncrement*=.5),e.stomped=Number.isFinite(this.stompedStunTime)&&this.stompedStunTime>0}stepTick(e,t,r){if(0===t.timePreparing)if(0===t.timeLurching)t.timePreparing+=r.tickTime;else if(t.timeLurching+=r.tickTime,t.timeLurching>300)t.timeLurching=0,t.speed=0;else{const e=1-Math.pow(t.timeLurching/300,5);t.speed=t.lurchSpeed*Math.max(0,e)}else t.timePreparing+=r.tickTime,t.timePreparing>300?(t.timePreparing=0,t.timeLurching+=r.tickTime,t.speed=t.lurchSpeed):t.speed=t.lurchSpeed/4;if(!t.stomped){";
+        const NEW_VC: &str = "initStep(e,t){e.phaseTicks=Math.max(1,Math.round(300/t.tickTime)),e.timePreparing=Number.isFinite(this.timePreparing)?Math.round(this.timePreparing/t.tickTime):0,e.timeLurching=Number.isFinite(this.timeLurching)?Math.round(this.timeLurching/t.tickTime):0,e.angle=t.pred.angle,e.lurchSpeed=t.pred.lurchSpeed,e.slow=Jg(this),e.speed=Math.hypot(e.vx,e.vy)/(e.slow>0?e.slow:1),e.angleIncrement=t.tickTime/1e3*1.5,!0===this.reduced&&(e.angleIncrement*=.5),e.stomped=Number.isFinite(this.stompedStunTime)&&this.stompedStunTime>0}stepTick(e,t,r){if(0===t.timePreparing)if(0===t.timeLurching)t.timePreparing=1,t.speed=t.lurchSpeed/4;else if(t.timeLurching+=1,t.timeLurching>t.phaseTicks)t.timeLurching=0,t.speed=0;else{const e=1-Math.pow(t.timeLurching/t.phaseTicks,5);t.speed=t.lurchSpeed*Math.max(0,e)}else t.timePreparing+=1,t.timePreparing>t.phaseTicks?(t.timePreparing=0,t.timeLurching=1,t.speed=t.lurchSpeed):t.speed=t.lurchSpeed/4;if(!t.stomped&&t.slow>0){";
+        if s.contains(OLD_VC) {
+            s = s.replacen(OLD_VC, NEW_VC, 1);
+        }
+
         s.into_bytes()
     }
 
