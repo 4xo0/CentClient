@@ -134,11 +134,12 @@
       const cap = Number(cfg.fps_cap) || 0;
       if (cap > 0) {
         const now = performance.now();
-        if (now - lastFrameMs < 1000 / cap) {
+        const interval = 1000 / cap;
+        if (now - lastFrameMs < interval) {
           window.requestAnimationFrame(bound);
           return;
         }
-        lastFrameMs = now;
+        lastFrameMs = now - lastFrameMs > interval * 2 ? now : lastFrameMs + interval;
       }
       if (!this.gameState || (!this.gameState.disconnected && !this.gameState.initial)) {
         this.lastRenderedPacket = -1;
@@ -163,9 +164,10 @@
     };
   });
 
-  // Patch native Entity.predict: when rAF lands on the exact ms of packet arrival (i === 0),
+  // Patch base Entity.predict: when rAF lands on the exact ms of packet arrival (i === 0),
   // native predict skips updating predictedX/Y and feeds stale coords into applySmoothing.
-  watch("predictedX", (o) => typeof o.predict === "function" && typeof o.applySmoothing === "function", (inst) => {
+  // Never touch local player — prepareCanvas() already sets self.predictedX/Y via Ty().
+  watch("predictedX", (o) => !o.isLocalPlayer && typeof o.predict === "function" && typeof o.applySmoothing === "function", (inst) => {
     let proto = Object.getPrototypeOf(inst);
     while (proto && !Object.prototype.hasOwnProperty.call(proto, "predict")) {
       proto = Object.getPrototypeOf(proto);
@@ -174,7 +176,7 @@
     proto.__ccPredPatched = true;
     const origPredict = proto.predict;
     proto.predict = function (state) {
-      if (Number.isFinite(this.x) && Number.isFinite(this.y)) {
+      if (!this.isLocalPlayer && Number.isFinite(this.x) && Number.isFinite(this.y)) {
         this.predictedX = this.x;
         this.predictedY = this.y;
       }
@@ -183,7 +185,7 @@
   });
 
   // Patch native smoother (`wg`):
-  // - Tighten local player tauMs (80 -> 35ms) and disable 2x jitterWiden rubberbanding.
+  // - Smooth local player tauMs (80 -> 55ms) and disable 2x jitterWiden rubberbanding.
   // - Clamp frameDt <= 50ms to prevent post-hitch overshoot.
   // - Snap on teleports / ability warps / stationary entity warps.
   watch("lastVx", (o) => typeof o.apply === "function" && typeof o.reset === "function", (inst) => {
@@ -203,7 +205,7 @@
     proto.apply = function (tx, ty, vx, vy, frameDt, minSpeed, decel) {
       if (this.jitterWiden) {
         this.jitterWiden = false;
-        if (this.tauMs > 35) this.tauMs = 35;
+        if (this.tauMs > 55) this.tauMs = 55;
       }
 
       const dt = Number.isFinite(frameDt) && frameDt > 0 ? Math.min(frameDt, 50) : 16.6667;
