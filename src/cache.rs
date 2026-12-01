@@ -17,6 +17,7 @@ mod imp {
         WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable, WinHttpQueryHeaders,
         WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
     };
+    use windows::Win32::System::Com::CoTaskMemFree;
     use windows::Win32::UI::Shell::SHCreateMemStream;
     use windows::core::{HSTRING, Interface, PCWSTR, PWSTR};
     use wry::WebViewExtWindows;
@@ -283,8 +284,13 @@ mod imp {
         let tx = REFRESH_TX.get_or_init(|| {
             let (tx, rx) = mpsc::channel::<(String, u64)>();
             std::thread::spawn(move || {
-                // Wait 5s so startup CPU/network stay 100% dedicated to loading the game.
+                // Wait 5s so startup CPU/network stay 100% dedicated to loading the game,
+                // then release the preloaded RAM cache (disk cache still serves late assets).
                 std::thread::sleep(std::time::Duration::from_secs(5));
+                if let Ok(mut map) = mem_cache().write() {
+                    map.clear();
+                    map.shrink_to_fit();
+                }
                 let dir = cache_dir();
                 let _ = std::fs::create_dir_all(&dir);
                 while let Ok((u, k)) = rx.recv() {
@@ -356,7 +362,11 @@ mod imp {
                 if unsafe { req.Method(&mut method_raw) }.is_err() || method_raw.is_null() {
                     return Ok(());
                 }
-                let method = unsafe { method_raw.to_string().unwrap_or_default() };
+                let method = unsafe {
+                    let s = method_raw.to_string().unwrap_or_default();
+                    CoTaskMemFree(Some(method_raw.0.cast::<c_void>()));
+                    s
+                };
                 if method != "GET" {
                     return Ok(());
                 }
@@ -365,7 +375,11 @@ mod imp {
                 if unsafe { req.Uri(&mut uri_raw) }.is_err() || uri_raw.is_null() {
                     return Ok(());
                 }
-                let url = unsafe { uri_raw.to_string().unwrap_or_default() };
+                let url = unsafe {
+                    let s = uri_raw.to_string().unwrap_or_default();
+                    CoTaskMemFree(Some(uri_raw.0.cast::<c_void>()));
+                    s
+                };
 
                 if url.starts_with("https://www.googletagmanager.com/") {
                     let ok = HSTRING::from("No Content");

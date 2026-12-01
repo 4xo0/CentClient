@@ -113,13 +113,18 @@ fn build_browser_args(cfg: &CentConfig) -> String {
 }
 
 #[cfg(target_os = "windows")]
-fn set_timer_1ms() {
+fn set_timer_1ms(enable: bool) {
     #[link(name = "winmm")]
     unsafe extern "system" {
         fn timeBeginPeriod(u_period: u32) -> u32;
+        fn timeEndPeriod(u_period: u32) -> u32;
     }
     unsafe {
-        timeBeginPeriod(1);
+        if enable {
+            timeBeginPeriod(1);
+        } else {
+            timeEndPeriod(1);
+        }
     }
 }
 
@@ -132,7 +137,7 @@ fn main() -> anyhow::Result<()> {
     }
 
     #[cfg(target_os = "windows")]
-    set_timer_1ms();
+    set_timer_1ms(true);
 
     let event_loop = EventLoopBuilder::<CentEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
@@ -193,7 +198,11 @@ fn main() -> anyhow::Result<()> {
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
-            } => *control_flow = ControlFlow::Exit,
+            } => {
+                #[cfg(target_os = "windows")]
+                set_timer_1ms(false);
+                *control_flow = ControlFlow::Exit;
+            }
             Event::UserEvent(CentEvent::SetFullscreen(fs)) => {
                 window.set_fullscreen(fs.then_some(Fullscreen::Borderless(None)));
             }

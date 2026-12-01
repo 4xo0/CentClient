@@ -533,6 +533,12 @@
     }
 
     const texCache = new WeakMap();
+    const texFinalizer =
+      typeof FinalizationRegistry !== "undefined"
+        ? new FinalizationRegistry((tex) => {
+            try { gl.deleteTexture(tex); } catch (_) {}
+          })
+        : null;
 
     function isTexQueued(tex) {
       for (let i = 0; i < activeTexCount; i++) {
@@ -564,6 +570,7 @@
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
         entry = { tex, w, h, ver: dirtyVer };
         texCache.set(src, entry);
+        if (texFinalizer) texFinalizer.register(src, tex);
       } else if (isWebGLCanvas || (isCanvas && (entry.ver !== dirtyVer || entry.w !== w || entry.h !== h))) {
         if (instCount > 0 && isTexQueued(entry.tex)) flushUber();
         gl.bindTexture(gl.TEXTURE_2D, entry.tex);
@@ -1135,16 +1142,71 @@
     }
 
     const _polyPts = [];
+    const _earIdx = [];
+
+    function pointInTri(px, py, ax, ay, bx, by, cx, cy) {
+      const d1 = (px - bx) * (ay - by) - (ax - bx) * (py - by);
+      const d2 = (px - cx) * (by - cy) - (bx - cx) * (py - cy);
+      const d3 = (px - ax) * (cy - ay) - (cx - ax) * (py - ay);
+      return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0));
+    }
+
     function fillSimplePolygons(colU32) {
       let i = 0;
       _polyPts.length = 0;
 
       function flushSubPoly() {
-        const n = _polyPts.length >> 1;
-        if (n >= 3) {
+        let n = _polyPts.length >> 1;
+        // Strip closing duplicate vertex if identical to first
+        if (n > 2 && _polyPts[0] === _polyPts[(n - 1) * 2] && _polyPts[1] === _polyPts[(n - 1) * 2 + 1]) n--;
+        if (n === 3 || n === 4) {
           const x0 = _polyPts[0], y0 = _polyPts[1];
           for (let k = 1; k < n - 1; k++) {
             pushTri(x0, y0, _polyPts[k * 2], _polyPts[k * 2 + 1], _polyPts[(k + 1) * 2], _polyPts[(k + 1) * 2 + 1], colU32);
+          }
+        } else if (n > 4) {
+          // Ear-clipping for concave polygons (e.g. arrows, stars, HUD icons)
+          let area2 = 0;
+          for (let k = 0; k < n; k++) {
+            const j = (k + 1) % n;
+            area2 += _polyPts[k * 2] * _polyPts[j * 2 + 1] - _polyPts[j * 2] * _polyPts[k * 2 + 1];
+          }
+          const orient = area2 >= 0 ? 1 : -1;
+          _earIdx.length = n;
+          for (let k = 0; k < n; k++) _earIdx[k] = k;
+          let guard = n * n;
+          while (_earIdx.length > 3 && guard-- > 0) {
+            const m = _earIdx.length;
+            let clipped = false;
+            for (let k = 0; k < m; k++) {
+              const ia = _earIdx[(k + m - 1) % m] * 2;
+              const ib = _earIdx[k] * 2;
+              const ic = _earIdx[(k + 1) % m] * 2;
+              const ax = _polyPts[ia], ay = _polyPts[ia + 1];
+              const bx = _polyPts[ib], by = _polyPts[ib + 1];
+              const cx = _polyPts[ic], cy = _polyPts[ic + 1];
+              if (((bx - ax) * (cy - ay) - (by - ay) * (cx - ax)) * orient <= 0) continue;
+              let contains = false;
+              for (let p = 0; p < m; p++) {
+                const ip = _earIdx[p] * 2;
+                if (ip === ia || ip === ib || ip === ic) continue;
+                if (pointInTri(_polyPts[ip], _polyPts[ip + 1], ax, ay, bx, by, cx, cy)) {
+                  contains = true;
+                  break;
+                }
+              }
+              if (!contains) {
+                pushTri(ax, ay, bx, by, cx, cy, colU32);
+                _earIdx.splice(k, 1);
+                clipped = true;
+                break;
+              }
+            }
+            if (!clipped) break;
+          }
+          if (_earIdx.length === 3) {
+            const a = _earIdx[0] * 2, b = _earIdx[1] * 2, c = _earIdx[2] * 2;
+            pushTri(_polyPts[a], _polyPts[a + 1], _polyPts[b], _polyPts[b + 1], _polyPts[c], _polyPts[c + 1], colU32);
           }
         }
         _polyPts.length = 0;
