@@ -37,7 +37,6 @@
     if (keyFlushPending || !gameState) return;
     const tag = document.activeElement?.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA") return;
-    // Don't mid-tick flush on upgrade hotkeys (1-6) so commandHistory stays 1:1 with server ticks.
     if (ev && ev.key >= "1" && ev.key <= "6") return;
     keyFlushPending = true;
     queueMicrotask(() => {
@@ -77,7 +76,6 @@
     };
   }
 
-  // Eliminate per-frame `this.renderCanvas.bind(this)` closure allocs and keep render unlocked.
   watch("lastRenderedPacket", (o) => typeof o.renderCanvas === "function", (o) => {
     if (o.__ccUnlock) return;
     o.__ccUnlock = true;
@@ -138,7 +136,6 @@
     o.renderCanvas = wrapped;
   });
 
-  // Cap `HM` (native FPS HUD) pingSamples array so it doesn't grow to 1000+ entries & O(N) shift/reduce every frame.
   watch("pingSamples", (o) => typeof o.render === "function" && Array.isArray(o.frameIntervals), (o) => {
     if (o.__ccHmPatched) return;
     o.__ccHmPatched = true;
@@ -151,9 +148,6 @@
     };
   });
 
-  // Patch base Entity.predict: when rAF lands on the exact ms of packet arrival (i === 0),
-  // native predict skips updating predictedX/Y and feeds stale coords into applySmoothing.
-  // Never touch local player — prepareCanvas() already sets self.predictedX/Y via Ty().
   watch("predictedX", (o) => !o.isLocalPlayer && typeof o.predict === "function" && typeof o.applySmoothing === "function", (inst) => {
     let proto = Object.getPrototypeOf(inst);
     while (proto && !Object.prototype.hasOwnProperty.call(proto, "predict")) {
@@ -171,10 +165,6 @@
     };
   });
 
-  // Patch native smoother (`wg`):
-  // - Smooth local player tauMs (80 -> 55ms) and disable 2x jitterWiden rubberbanding.
-  // - Clamp frameDt <= 50ms to prevent post-hitch overshoot.
-  // - Snap on teleports / ability warps / stationary entity warps.
   watch("lastVx", (o) => typeof o.apply === "function" && typeof o.reset === "function", (inst) => {
     const proto = Object.getPrototypeOf(inst);
     if (!proto || proto.__ccPatched) return;
@@ -210,20 +200,25 @@
             this.lastVy = vy || 0;
             this.__ccPrevTx = tx;
             this.__ccPrevTy = ty;
-            return { x: tx, y: ty };
+            const out = this._ccOut || (this._ccOut = { x: 0, y: 0 });
+            out.x = tx;
+            out.y = ty;
+            return out;
           }
         }
         this.__ccPrevTx = tx;
         this.__ccPrevTy = ty;
 
-        // Stationary warp snap is only for enemies (e.g. dripping respawn), never the local player.
         if (!this.__ccIsLocal && vel < 0.05 && Number.isFinite(this.dispX) && Number.isFinite(this.dispY)) {
           if (Math.hypot(tx - this.dispX, ty - this.dispY) > Math.max((minSpeed || 0) * 2, 16)) {
             this.dispX = tx;
             this.dispY = ty;
             this.lastVx = 0;
             this.lastVy = 0;
-            return { x: tx, y: ty };
+            const out = this._ccOut || (this._ccOut = { x: 0, y: 0 });
+            out.x = tx;
+            out.y = ty;
+            return out;
           }
         }
       }

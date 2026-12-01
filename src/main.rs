@@ -9,13 +9,14 @@ use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder},
-    window::{Fullscreen, WindowBuilder},
+    window::{Fullscreen, Icon, WindowBuilder},
 };
 use wry::WebViewBuilder;
 
 const JS_WEBGL2_SHIM: &str = include_str!("js/webgl2_shim.js");
 const JS_PRED_FIXES: &str = include_str!("js/native_pred_fixes.js");
 const JS_HUD: &str = include_str!("js/hud.js");
+const ICON_RGBA: &[u8] = include_bytes!("../assets/icon.rgba");
 
 #[derive(Debug)]
 enum CentEvent {
@@ -150,7 +151,6 @@ fn boost_process_priority() {
     const HIGH_PRIORITY_CLASS: u32 = 0x0000_0080;
     const PROCESS_POWER_THROTTLING: u32 = 4;
     const POWER_THROTTLING_CURRENT_VERSION: u32 = 1;
-    // Clear EcoQoS (bit 0) and IGNORE_TIMER_RESOLUTION (bit 2) so Win11 honors 1ms timers.
     const MASK: u32 = 0x1 | 0x4;
     unsafe {
         let proc = GetCurrentProcess();
@@ -188,6 +188,7 @@ fn main() -> anyhow::Result<()> {
 
     let window = WindowBuilder::new()
         .with_title(format!("CentClient {}", env!("CARGO_PKG_VERSION")))
+        .with_window_icon(Icon::from_rgba(ICON_RGBA.to_vec(), 32, 32).ok())
         .with_inner_size(LogicalSize::new(1280.0, 720.0))
         .with_visible(false)
         .with_fullscreen(cfg.fullscreen.then_some(Fullscreen::Borderless(None)))
