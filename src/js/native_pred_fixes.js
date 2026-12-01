@@ -91,7 +91,6 @@
     let bound;
     let lastLoading = false;
     let lastFrameMs = 0;
-    const scheduleNext = () => window.requestAnimationFrame(bound);
     const wrapped = function () {
       if (!rendererRef && this.renderer) {
         rendererRef = this.renderer;
@@ -109,16 +108,16 @@
       if (cap > 0) {
         const interval = 1000 / cap;
         let now = performance.now();
-        const rem = interval - (now - lastFrameMs);
-        if (rem > 2.2) {
-          setTimeout(scheduleNext, Math.floor(rem - 1.5));
-          return;
-        }
-        if (rem > 0) {
-          const target = lastFrameMs + interval;
+        const target = lastFrameMs + interval;
+        if (now < target) {
+          const rem = target - now;
+          if (rem > 2.5) {
+            setTimeout(bound, Math.floor(rem - 1.5));
+            return;
+          }
           while ((now = performance.now()) < target) {}
         }
-        lastFrameMs = now - lastFrameMs > interval * 2 ? now : lastFrameMs + interval;
+        lastFrameMs = now - lastFrameMs > interval * 2 ? now : target;
       }
       if (!this.gameState || (!this.gameState.disconnected && !this.gameState.initial)) {
         this.lastRenderedPacket = -1;
