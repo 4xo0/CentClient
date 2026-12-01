@@ -1181,6 +1181,62 @@
       flushSubPoly();
     }
 
+    function isAscii(str) {
+      for (let i = 0; i < str.length; i++) {
+        const c = str.charCodeAt(i);
+        if (c < 32 || c > 126) return false;
+      }
+      return true;
+    }
+
+    const _charGlyphs = [];
+    function drawTextBatched(str, x, y, style, isStroke, lw) {
+      if (isAscii(str)) {
+        let totalW = 0;
+        let maxAscent = 0;
+        let maxDescent = 0;
+        _charGlyphs.length = str.length;
+        for (let i = 0; i < str.length; i++) {
+          const g = getTextGlyph(str[i], font, style, isStroke, lw);
+          _charGlyphs[i] = g;
+          if (g) {
+            totalW += g.advW;
+            if (g.ascent > maxAscent) maxAscent = g.ascent;
+            if (g.descent > maxDescent) maxDescent = g.descent;
+          }
+        }
+        let curX = x;
+        if (textAlign === "center") curX -= totalW * 0.5;
+        else if (textAlign === "right" || textAlign === "end") curX -= totalW;
+
+        let baseY = y;
+        if (textBaseline === "middle") baseY += (maxAscent - maxDescent) * 0.5;
+        else if (textBaseline === "top" || textBaseline === "hanging") baseY += maxAscent;
+        else if (textBaseline === "bottom" || textBaseline === "ideographic") baseY -= maxDescent;
+
+        for (let i = 0; i < str.length; i++) {
+          const g = _charGlyphs[i];
+          if (!g) continue;
+          if (str.charCodeAt(i) !== 32) {
+            pushTex(atlasTex, curX - g.pad, baseY - g.pad - g.ascent, g.w, g.h, g.u0, g.v0, g.u1, g.v1, m0, m1, m2, m3, tx, ty, globalAlpha);
+          }
+          curX += g.advW;
+        }
+        return;
+      }
+
+      const g = getTextGlyph(str, font, style, isStroke, lw);
+      if (!g) return;
+      let ox = x - g.pad;
+      if (textAlign === "center") ox -= g.advW * 0.5;
+      else if (textAlign === "right" || textAlign === "end") ox -= g.advW;
+      let oy = y - g.pad - g.ascent;
+      if (textBaseline === "middle") oy += (g.ascent - g.descent) * 0.5;
+      else if (textBaseline === "top" || textBaseline === "hanging") oy += g.ascent;
+      else if (textBaseline === "bottom" || textBaseline === "ideographic") oy -= g.descent;
+      pushTex(atlasTex, ox, oy, g.w, g.h, g.u0, g.v0, g.u1, g.v1, m0, m1, m2, m3, tx, ty, globalAlpha);
+    }
+
     const ctx = {
       canvas,
       imageSmoothingEnabled: true,
@@ -1589,16 +1645,7 @@
           renderFallbackBox((c) => c.fillText(str, x, y), _bb.minX, _bb.minY, _bb.maxX, _bb.maxY);
           return;
         }
-        const g = getTextGlyph(str, font, fillStyle, false, 0);
-        if (!g) return;
-        let ox = x - g.pad;
-        if (textAlign === "center") ox -= g.advW * 0.5;
-        else if (textAlign === "right" || textAlign === "end") ox -= g.advW;
-        let oy = y - g.pad - g.ascent;
-        if (textBaseline === "middle") oy += (g.ascent - g.descent) * 0.5;
-        else if (textBaseline === "top" || textBaseline === "hanging") oy += g.ascent;
-        else if (textBaseline === "bottom" || textBaseline === "ideographic") oy -= g.descent;
-        pushTex(atlasTex, ox, oy, g.w, g.h, g.u0, g.v0, g.u1, g.v1, m0, m1, m2, m3, tx, ty, globalAlpha);
+        drawTextBatched(str, x, y, fillStyle, false, 0);
       },
 
       strokeText(text, x, y) {
@@ -1612,16 +1659,7 @@
           renderFallbackBox((c) => c.strokeText(str, x, y), _bb.minX, _bb.minY, _bb.maxX, _bb.maxY);
           return;
         }
-        const g = getTextGlyph(str, font, strokeStyle, true, lineWidth);
-        if (!g) return;
-        let ox = x - g.pad;
-        if (textAlign === "center") ox -= g.advW * 0.5;
-        else if (textAlign === "right" || textAlign === "end") ox -= g.advW;
-        let oy = y - g.pad - g.ascent;
-        if (textBaseline === "middle") oy += (g.ascent - g.descent) * 0.5;
-        else if (textBaseline === "top" || textBaseline === "hanging") oy += g.ascent;
-        else if (textBaseline === "bottom" || textBaseline === "ideographic") oy -= g.descent;
-        pushTex(atlasTex, ox, oy, g.w, g.h, g.u0, g.v0, g.u1, g.v1, m0, m1, m2, m3, tx, ty, globalAlpha);
+        drawTextBatched(str, x, y, strokeStyle, true, lineWidth);
       },
 
       measureText(text) {
