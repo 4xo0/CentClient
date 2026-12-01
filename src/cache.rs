@@ -54,10 +54,9 @@ mod imp {
                     let ct = std::fs::read_to_string(dir.join(format!("{stem}.ct")))
                         .unwrap_or_else(|_| "application/octet-stream".to_string());
                     if ct.contains("javascript") && bytes.len() >= 100_000 {
-                        let orig_len = bytes.len();
-                        let patched = patch_bundle("cached.js", bytes);
+                        let (patched, changed) = patch_bundle("cached.js", bytes);
                         if !patched.is_empty() {
-                            if patched.len() != orig_len {
+                            if changed {
                                 let _ = std::fs::write(&path, &patched);
                             }
                             bytes = patched;
@@ -135,57 +134,99 @@ mod imp {
         }
     }
 
-    /// Apply safe hot-path patches when caching Evades' main JS bundle:
-    /// 1. Lazy `toDataURL()` on sprite slices so startup doesn't synchronously PNG-encode every sprite.
-    fn patch_bundle(url: &str, bytes: Vec<u8>) -> Vec<u8> {
+    /// Apply safe hot-path patches when caching Evades' main JS bundle.
+    fn patch_bundle(url: &str, bytes: Vec<u8>) -> (Vec<u8>, bool) {
         let path = url.split('?').next().unwrap_or(url);
         if !path.ends_with(".js") || bytes.len() < 100_000 {
-            return bytes;
+            return (bytes, false);
         }
         let Ok(mut s) = String::from_utf8(bytes) else {
-            return Vec::new();
+            return (Vec::new(), false);
         };
+        let mut changed = false;
 
-        // Lazy sprite `.src` instead of eager `r.toDataURL()` per sprite slice
+        // 1. Lazy sprite `.src` instead of eager `r.toDataURL()` per sprite slice
         const OLD_TO_DATA_URL_MIN: &str = "this.image=r,this.image.src=r.toDataURL(),this.context=i,this.src=this.image.src,";
         const NEW_TO_DATA_URL_MIN: &str = "this.image=r,Object.defineProperty(r,\"src\",{configurable:!0,get(){return this.__s||(this.__s=this.toDataURL())}}),this.context=i,Object.defineProperty(this,\"src\",{configurable:!0,get(){return this.image.src}}),";
         if s.contains(OLD_TO_DATA_URL_MIN) {
             s = s.replacen(OLD_TO_DATA_URL_MIN, NEW_TO_DATA_URL_MIN, 1);
+            changed = true;
         }
 
-        // Clamp Xg fractional-tick extrapolation against zone bounds & walls so enemies don't poke into walls before bouncing.
+        // 2. Clamp Xg fractional-tick extrapolation against zone bounds & walls so enemies don't poke into walls before bouncing.
         const OLD_XG_FRAC: &str = "const h=t-d;return h>0&&(s?s(e,h):(e.x+=e.vx*h,e.y+=e.vy*h)),e}";
         const NEW_XG_FRAC: &str = "const h=t-d;if(h>0){if(s)s(e,h);else{e.x+=e.vx*h;e.y+=e.vy*h;if(f){const t=f.x+e.radius,r=f.x+f.width-e.radius,u=f.y+e.radius,v=f.y+f.height-e.radius;if(e.x<t)e.x=t;else if(e.x>r)e.x=r;if(e.y<u)e.y=u;else if(e.y>v)e.y=v}if(i.length>0){const w=zg(e.x,e.y,e.vx,e.vy,e.radius,i);if(w.hit){e.x=w.x;e.y=w.y}}}}return e}";
         if s.contains(OLD_XG_FRAC) {
             s = s.replacen(OLD_XG_FRAC, NEW_XG_FRAC, 1);
+            changed = true;
         }
 
-        // Fix 1-tick timeline offset in fy/dy (`d - (m - 1) * p` -> `d - m * p`) so stopping
-        // matches server stop position with zero backward snap / forward rubberband, and clamp
-        // command tick offsets <= leadTicks so sy() never overshoots.
+        // 3. Exact server-stop parity: align `getExtrapolateLeadTicks` with `fy`/`dy`'s command timeline
+        // (`leadTicks = max(0, rtt/p - 1) + elapsed/p` and `y = d - max(0, rtt/p - 1)*p`) so a stop sent
+        // right now lands at `r === leadTicks` (zero backward jump on stop, zero slide on server ACK).
+        const OLD_LEAD: &str = "getExtrapolateLeadTicks(e,t){const r=this.getLeadElapsedMs();return this.isEnabled()?Math.min((e+r)/t,Qb):Math.min(1,r/t)}";
+        const NEW_LEAD: &str = "getExtrapolateLeadTicks(e,t){const r=this.getLeadElapsedMs();return this.isEnabled()?Math.min((Math.max(0,e-t)+r)/t,Qb):Math.min(1,r/t)}";
+        if s.contains(OLD_LEAD) {
+            s = s.replacen(OLD_LEAD, NEW_LEAD, 1);
+            changed = true;
+        }
+
         const OLD_FY: &str = "function fy(e,t,r,i,a,n,o){const l=a-(Math.min(r/i,n)-1)*i,s=[];let f=0,d=t??[],h=o||null;for(let t=0;t<e.length;t++){const r=e[t];if(!r.heldKeys)continue;const a=(r.time-l)/i;if(!Number.isFinite(a))continue;const n=Math.round(a),o=Math.abs(n-a)<1e-6?n:a;void 0!==r.mouseDown&&(h=r.mouseDown?{x:r.mouseDown.x,y:r.mouseDown.y}:null),o<=f?d=r.heldKeys:(s.push({ticks:o-f,heldKeys:d,mouse:h}),f=o,d=r.heldKeys)}return f<n&&s.push({ticks:n-f,heldKeys:d,mouse:h}),s}";
-        const NEW_FY: &str = "function fy(e,t,r,i,a,n,o){const l=a-Math.min(r/i,n)*i,s=[];let f=0,d=t??[],h=o||null;for(let t=0;t<e.length;t++){const r=e[t];if(!r.heldKeys)continue;const a=(r.time-l)/i;if(!Number.isFinite(a))continue;const c=Math.round(a),u=Math.min(n,Math.abs(c-a)<1e-6?c:a);void 0!==r.mouseDown&&(h=r.mouseDown?{x:r.mouseDown.x,y:r.mouseDown.y}:null),u<=f?d=r.heldKeys:(s.push({ticks:u-f,heldKeys:d,mouse:h}),f=u,d=r.heldKeys)}return f<n&&s.push({ticks:n-f,heldKeys:d,mouse:h}),s}";
+        const PREV_FY: &str = "function fy(e,t,r,i,a,n,o){const l=a-Math.min(r/i,n)*i,s=[];let f=0,d=t??[],h=o||null;for(let t=0;t<e.length;t++){const r=e[t];if(!r.heldKeys)continue;const a=(r.time-l)/i;if(!Number.isFinite(a))continue;const c=Math.round(a),u=Math.min(n,Math.abs(c-a)<1e-6?c:a);void 0!==r.mouseDown&&(h=r.mouseDown?{x:r.mouseDown.x,y:r.mouseDown.y}:null),u<=f?d=r.heldKeys:(s.push({ticks:u-f,heldKeys:d,mouse:h}),f=u,d=r.heldKeys)}return f<n&&s.push({ticks:n-f,heldKeys:d,mouse:h}),s}";
+        const NEW_FY: &str = "function fy(e,t,r,i,a,n,o){const l=a-Math.min(Math.max(0,r-i),n*i),s=[];let f=0,d=t??[],h=o||null;for(let t=0;t<e.length;t++){const r=e[t];if(!r.heldKeys)continue;const a=(r.time-l)/i;if(!Number.isFinite(a))continue;const c=Math.round(a),u=Math.min(n,Math.abs(c-a)<1e-6?c:a);void 0!==r.mouseDown&&(h=r.mouseDown?{x:r.mouseDown.x,y:r.mouseDown.y}:null),u<=f?d=r.heldKeys:(s.push({ticks:u-f,heldKeys:d,mouse:h}),f=u,d=r.heldKeys)}return f<n&&s.push({ticks:n-f,heldKeys:d,mouse:h}),s}";
         if s.contains(OLD_FY) {
             s = s.replacen(OLD_FY, NEW_FY, 1);
+            changed = true;
+        } else if s.contains(PREV_FY) {
+            s = s.replacen(PREV_FY, NEW_FY, 1);
+            changed = true;
         }
 
         const OLD_DY: &str = "const g=Math.min(s,120),p=1e3/e.serverTickRate,m=Math.min(f/p,g),y=d-(m-1)*p,x=[];let _=0;const v=e=>u?Fp(e||[],u):e||[];let k=null;b&&b.mouse&&b.mouse.active?k={active:!0,x:b.mouse.x,y:b.mouse.y,heldKeys:v(b.heldKeys)}:b&&b.heldKeys&&b.heldKeys.length>0&&(k={active:!1,x:null,y:null,heldKeys:v(b.heldKeys)});for(let e=0;e<n.length;e++){const t=n[e];let r;if(Number.isFinite(t.time)&&Number.isFinite(y)){r=(t.time-y)/p;const e=Math.round(r);Math.abs(e-r)<1e-6&&(r=e)}else r=Math.floor(g)-1-(n.length-1-e);r<=_?k=t:(x.push({ticks:r-_,cmd:k}),_=r,k=t)}if(_<g){let t=k,r=_;void 0!==e.mouseDown&&null!==e.mouseDown?(k&&k.active||(r=Math.max(_,Math.min(g,m-1))),r>_&&x.push({ticks:r-_,cmd:k}),t={active:!0,x:e.mouseDown.x,y:e.mouseDown.y,heldKeys:v(e.keys&&e.keys.get?e.keys.get():[])}):null===e.mouseDown&&k&&k.active&&(t={active:!1,x:null,y:null,heldKeys:v(e.keys&&e.keys.get?e.keys.get():[])}),r<g&&x.push({ticks:g-r,cmd:t})}";
-        const NEW_DY: &str = "const g=Math.min(s,120),p=1e3/e.serverTickRate,m=Math.min(f/p,g),y=d-m*p,x=[];let _=0;const v=e=>u?Fp(e||[],u):e||[];let k=null;b&&b.mouse&&b.mouse.active?k={active:!0,x:b.mouse.x,y:b.mouse.y,heldKeys:v(b.heldKeys)}:b&&b.heldKeys&&b.heldKeys.length>0&&(k={active:!1,x:null,y:null,heldKeys:v(b.heldKeys)});for(let e=0;e<n.length;e++){const t=n[e];let r;if(Number.isFinite(t.time)&&Number.isFinite(y)){r=(t.time-y)/p;const e=Math.round(r);Math.abs(e-r)<1e-6&&(r=e)}else r=Math.floor(g)-1-(n.length-1-e);r>g&&(r=g);r<=_?k=t:(x.push({ticks:r-_,cmd:k}),_=r,k=t)}if(_<g){let t=k,r=_;void 0!==e.mouseDown&&null!==e.mouseDown?(k&&k.active||(r=Math.max(_,Math.min(g,m))),r>_&&x.push({ticks:r-_,cmd:k}),t={active:!0,x:e.mouseDown.x,y:e.mouseDown.y,heldKeys:v(e.keys&&e.keys.get?e.keys.get():[])}):null===e.mouseDown&&k&&k.active&&(r=g,r>_&&x.push({ticks:r-_,cmd:k}),t={active:!1,x:null,y:null,heldKeys:v(e.keys&&e.keys.get?e.keys.get():[])}),r<g&&x.push({ticks:g-r,cmd:t})}";
+        const PREV_DY: &str = "const g=Math.min(s,120),p=1e3/e.serverTickRate,m=Math.min(f/p,g),y=d-m*p,x=[];let _=0;const v=e=>u?Fp(e||[],u):e||[];let k=null;b&&b.mouse&&b.mouse.active?k={active:!0,x:b.mouse.x,y:b.mouse.y,heldKeys:v(b.heldKeys)}:b&&b.heldKeys&&b.heldKeys.length>0&&(k={active:!1,x:null,y:null,heldKeys:v(b.heldKeys)});for(let e=0;e<n.length;e++){const t=n[e];let r;if(Number.isFinite(t.time)&&Number.isFinite(y)){r=(t.time-y)/p;const e=Math.round(r);Math.abs(e-r)<1e-6&&(r=e)}else r=Math.floor(g)-1-(n.length-1-e);r>g&&(r=g);r<=_?k=t:(x.push({ticks:r-_,cmd:k}),_=r,k=t)}if(_<g){let t=k,r=_;void 0!==e.mouseDown&&null!==e.mouseDown?(k&&k.active||(r=Math.max(_,Math.min(g,m))),r>_&&x.push({ticks:r-_,cmd:k}),t={active:!0,x:e.mouseDown.x,y:e.mouseDown.y,heldKeys:v(e.keys&&e.keys.get?e.keys.get():[])}):null===e.mouseDown&&k&&k.active&&(r=g,r>_&&x.push({ticks:r-_,cmd:k}),t={active:!1,x:null,y:null,heldKeys:v(e.keys&&e.keys.get?e.keys.get():[])}),r<g&&x.push({ticks:g-r,cmd:t})}";
+        const NEW_DY: &str = "const g=Math.min(s,120),p=1e3/e.serverTickRate,m=Math.min(Math.max(0,f/p-1),g),y=d-m*p,x=[];let _=0;const v=e=>u?Fp(e||[],u):e||[];let k=null;b&&b.mouse&&b.mouse.active?k={active:!0,x:b.mouse.x,y:b.mouse.y,heldKeys:v(b.heldKeys)}:b&&b.heldKeys&&b.heldKeys.length>0&&(k={active:!1,x:null,y:null,heldKeys:v(b.heldKeys)});for(let e=0;e<n.length;e++){const t=n[e];let r;if(Number.isFinite(t.time)&&Number.isFinite(y)){r=(t.time-y)/p;const e=Math.round(r);Math.abs(e-r)<1e-6&&(r=e)}else r=Math.floor(g)-1-(n.length-1-e);r>g&&(r=g);r<=_?k=t:(x.push({ticks:r-_,cmd:k}),_=r,k=t)}if(_<g){let t=k,r=_;void 0!==e.mouseDown&&null!==e.mouseDown?(k&&k.active||(r=Math.max(_,Math.min(g,m))),r>_&&x.push({ticks:r-_,cmd:k}),t={active:!0,x:e.mouseDown.x,y:e.mouseDown.y,heldKeys:v(e.keys&&e.keys.get?e.keys.get():[])}):null===e.mouseDown&&k&&k.active&&(r=g,r>_&&x.push({ticks:r-_,cmd:k}),t={active:!1,x:null,y:null,heldKeys:v(e.keys&&e.keys.get?e.keys.get():[])}),r<g&&x.push({ticks:g-r,cmd:t})}";
         if s.contains(OLD_DY) {
             s = s.replacen(OLD_DY, NEW_DY, 1);
+            changed = true;
+        } else if s.contains(PREV_DY) {
+            s = s.replacen(PREV_DY, NEW_DY, 1);
+            changed = true;
         }
 
-        // Fix VoidCrawlerEnemy (`RN`) prediction to match TASC:
-        // 1. Set speed = lurchSpeed / 4 on the first prepare tick (tp===0 && tl===0).
-        // 2. Use rounded integer tick counts (phaseTicks = round(300 / tickTime)) to avoid float32 early-phase drift.
-        // 3. Don't home while frozen/petrified (t.slow <= 0).
+        // 4. Fix dropped fast mouse clicks (mousedown+mouseup inside one 30Hz tick) and flush mouse start/stop immediately.
+        const OLD_NU_MD: &str = "if(i.size){const t=this.mouseActionDown.get(e.button)||new Set;for(const e of i)t.add(e);this.mouseActionDown.set(e.button,t)}}onMouseUp(e){";
+        const NEW_NU_MD: &str = "if(i.size){const t=this.mouseActionDown.get(e.button)||new Set;for(const e of i)t.add(e);this.mouseActionDown.set(e.button,t);if(i.has(Fh.ENABLE_MOUSE_KEY)){this._ccMouseTogglePending=!0;if(this.gameState&&!this.gameState.initial&&!this.gameState.disconnected&&window.__CC_CAMERA){this.update(this.gameState,window.__CC_CAMERA),this.gameState.processInputs()}}}}onMouseUp(e){";
+        if s.contains(OLD_NU_MD) {
+            s = s.replacen(OLD_NU_MD, NEW_NU_MD, 1);
+            changed = true;
+        }
+
+        const OLD_NU_MU: &str = "const t=this.mouseActionDown.get(e.button);if(t){this.mouseActionDown.delete(e.button);for(const e of t){this.isKeyTypeHeld(e)||this.gameState.keys.keyUp(e)}}}";
+        const NEW_NU_MU: &str = "const t=this.mouseActionDown.get(e.button);if(t){this.mouseActionDown.delete(e.button);for(const e of t){this.isKeyTypeHeld(e)||this.gameState.keys.keyUp(e)}if(t.has(Fh.ENABLE_MOUSE_KEY)&&!pb.get().toggleMouseMovement&&this.gameState&&!this.gameState.initial&&!this.gameState.disconnected&&window.__CC_CAMERA){this.update(this.gameState,window.__CC_CAMERA),this.gameState.processInputs()}}}";
+        if s.contains(OLD_NU_MU) {
+            s = s.replacen(OLD_NU_MU, NEW_NU_MU, 1);
+            changed = true;
+        }
+
+        const OLD_NU_UPD: &str = "const o=this.isKeyTypeHeld(Fh.ENABLE_MOUSE_KEY),l=o&&!this.enableMouseWasHeld;";
+        const NEW_NU_UPD: &str = "const o=this.isKeyTypeHeld(Fh.ENABLE_MOUSE_KEY),l=o&&!this.enableMouseWasHeld||!!this._ccMouseTogglePending;this._ccMouseTogglePending=!1;";
+        if s.contains(OLD_NU_UPD) {
+            s = s.replacen(OLD_NU_UPD, NEW_NU_UPD, 1);
+            changed = true;
+        }
+
+        // 5. Fix VoidCrawlerEnemy (`RN`) prediction to match TASC:
+        //    - Set speed = lurchSpeed / 4 on the first prepare tick (tp===0 && tl===0).
+        //    - Use rounded integer tick counts (phaseTicks = round(300 / tickTime)) to avoid float32 early-phase drift.
+        //    - Don't home while frozen/petrified (t.slow <= 0).
         const OLD_VC: &str = "initStep(e,t){e.timePreparing=Number.isFinite(this.timePreparing)?this.timePreparing:0,e.timeLurching=Number.isFinite(this.timeLurching)?this.timeLurching:0,e.angle=t.pred.angle,e.lurchSpeed=t.pred.lurchSpeed,e.slow=Jg(this),e.speed=Math.hypot(e.vx,e.vy)/(e.slow>0?e.slow:1),e.angleIncrement=t.tickTime/1e3*1.5,!0===this.reduced&&(e.angleIncrement*=.5),e.stomped=Number.isFinite(this.stompedStunTime)&&this.stompedStunTime>0}stepTick(e,t,r){if(0===t.timePreparing)if(0===t.timeLurching)t.timePreparing+=r.tickTime;else if(t.timeLurching+=r.tickTime,t.timeLurching>300)t.timeLurching=0,t.speed=0;else{const e=1-Math.pow(t.timeLurching/300,5);t.speed=t.lurchSpeed*Math.max(0,e)}else t.timePreparing+=r.tickTime,t.timePreparing>300?(t.timePreparing=0,t.timeLurching+=r.tickTime,t.speed=t.lurchSpeed):t.speed=t.lurchSpeed/4;if(!t.stomped){";
         const NEW_VC: &str = "initStep(e,t){e.phaseTicks=Math.max(1,Math.round(300/t.tickTime)),e.timePreparing=Number.isFinite(this.timePreparing)?Math.round(this.timePreparing/t.tickTime):0,e.timeLurching=Number.isFinite(this.timeLurching)?Math.round(this.timeLurching/t.tickTime):0,e.angle=t.pred.angle,e.lurchSpeed=t.pred.lurchSpeed,e.slow=Jg(this),e.speed=Math.hypot(e.vx,e.vy)/(e.slow>0?e.slow:1),e.angleIncrement=t.tickTime/1e3*1.5,!0===this.reduced&&(e.angleIncrement*=.5),e.stomped=Number.isFinite(this.stompedStunTime)&&this.stompedStunTime>0}stepTick(e,t,r){if(0===t.timePreparing)if(0===t.timeLurching)t.timePreparing=1,t.speed=t.lurchSpeed/4;else if(t.timeLurching+=1,t.timeLurching>t.phaseTicks)t.timeLurching=0,t.speed=0;else{const e=1-Math.pow(t.timeLurching/t.phaseTicks,5);t.speed=t.lurchSpeed*Math.max(0,e)}else t.timePreparing+=1,t.timePreparing>t.phaseTicks?(t.timePreparing=0,t.timeLurching=1,t.speed=t.lurchSpeed):t.speed=t.lurchSpeed/4;if(!t.stomped&&t.slow>0){";
         if s.contains(OLD_VC) {
             s = s.replacen(OLD_VC, NEW_VC, 1);
+            changed = true;
         }
 
-        s.into_bytes()
+        (s.into_bytes(), changed)
     }
 
     fn fetch_winhttp(url: &str, etag: Option<&str>) -> Option<(u32, String, Option<String>, Vec<u8>)> {
@@ -346,7 +387,7 @@ mod imp {
                     if status != 200 || body.is_empty() {
                         continue;
                     }
-                    let patched = patch_bundle(&u, body);
+                    let (patched, _) = patch_bundle(&u, body);
                     if patched.is_empty() {
                         continue;
                     }

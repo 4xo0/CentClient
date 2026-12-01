@@ -27,9 +27,7 @@
 
   let gameState = null;
   let rendererRef = null;
-  let canvasEl = null;
   let keyFlushPending = false;
-  let lastMouseFlush = 0;
 
   function canFlush(s) {
     return Boolean(s && !s.disconnected && !s.initial && s.self?.entity);
@@ -54,38 +52,11 @@
     });
   }
 
-  function onMouseMove(ev) {
-    const s = gameState;
-    if (!canFlush(s) || !s.mouseDown || s.usingGamepad) return;
-    const now = performance.now();
-    const tickMs = s.serverTickRate > 0 ? 1000 / s.serverTickRate : 16.67;
-    if (now - lastMouseFlush < tickMs) return;
-
-    if (!canvasEl || !canvasEl.isConnected) canvasEl = document.getElementById("canvas");
-    const cam = rendererRef?.camera;
-    const scale = cam && typeof cam.getScale === "function" ? cam.getScale() : 1;
-    if (canvasEl && scale > 0) {
-      const rect = canvasEl.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) {
-        const cx = ((ev.clientX - rect.left) * (canvasEl.width / rect.width)) - canvasEl.width * 0.5;
-        const cy = ((ev.clientY - rect.top) * (canvasEl.height / rect.height)) - canvasEl.height * 0.5;
-        const nx = Math.round(cx / scale);
-        const ny = Math.round(cy / scale);
-        if (nx === s.mouseDown.x && ny === s.mouseDown.y) return;
-        s.mouseDown = { x: nx, y: ny };
-      }
-    }
-
-    lastMouseFlush = now;
-    try { s.processInputs(); } catch (_) {}
-  }
-
   watch("xpBar", (o) => typeof o.processInputs === "function", (o) => {
     gameState = o;
   });
   window.addEventListener("keydown", scheduleInputFlush, false);
   window.addEventListener("keyup", scheduleInputFlush, false);
-  window.addEventListener("mousemove", onMouseMove, { passive: true });
 
   function hookRenderer(r) {
     if (!r || r.__ccSortPatched || typeof r.sortEntitiesByZIndex !== "function") return;
@@ -112,6 +83,7 @@
     o.__ccUnlock = true;
     if (o.renderer) {
       rendererRef = o.renderer;
+      if (rendererRef.camera) window.__CC_CAMERA = rendererRef.camera;
       hookRenderer(rendererRef);
     }
 
@@ -119,10 +91,14 @@
     let bound;
     let lastLoading = false;
     let lastFrameMs = 0;
+    const scheduleNext = () => window.requestAnimationFrame(bound);
     const wrapped = function () {
       if (!rendererRef && this.renderer) {
         rendererRef = this.renderer;
         hookRenderer(rendererRef);
+      }
+      if (rendererRef && rendererRef.camera) {
+        window.__CC_CAMERA = rendererRef.camera;
       }
       const loading = Boolean(!this.state?.selectingHero && this.gameState && !this.gameState.disconnected && this.gameState.initial);
       if (loading !== lastLoading) {
@@ -131,11 +107,16 @@
       }
       const cap = Number(cfg.fps_cap) || 0;
       if (cap > 0) {
-        const now = performance.now();
         const interval = 1000 / cap;
-        if (now - lastFrameMs < interval) {
-          window.requestAnimationFrame(bound);
+        let now = performance.now();
+        const rem = interval - (now - lastFrameMs);
+        if (rem > 2.2) {
+          setTimeout(scheduleNext, Math.floor(rem - 1.5));
           return;
+        }
+        if (rem > 0) {
+          const target = lastFrameMs + interval;
+          while ((now = performance.now()) < target) {}
         }
         lastFrameMs = now - lastFrameMs > interval * 2 ? now : lastFrameMs + interval;
       }
