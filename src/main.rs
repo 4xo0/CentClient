@@ -1,0 +1,185 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod config;
+
+use clap::Parser;
+use config::TightConfig;
+use tao::{
+    dpi::LogicalSize,
+    event::{Event, WindowEvent},
+    event_loop::{ControlFlow, EventLoopBuilder},
+    window::{Fullscreen, WindowBuilder},
+};
+use wry::WebViewBuilder;
+
+const JS_WEBGL2_SHIM: &str = include_str!("js/webgl2_shim.js");
+const JS_PRED_FIXES: &str = include_str!("js/native_pred_fixes.js");
+const JS_HUD: &str = include_str!("js/hud.js");
+
+#[derive(Debug)]
+enum TightEvent {
+    SetFullscreen(bool),
+}
+
+#[derive(Parser, Debug)]
+#[command(author, version, about = "TightClient")]
+struct Args {
+    #[arg(long, default_value = "https://evades.io")]
+    url: String,
+
+    #[arg(long)]
+    fullscreen: bool,
+
+    #[arg(long)]
+    no_webgl2: bool,
+
+    #[arg(long)]
+    no_pred_fixes: bool,
+
+    #[arg(long)]
+    devtools: bool,
+}
+
+fn build_init_script(cfg: &TightConfig, args: &Args) -> String {
+    let cfg_json = serde_json::to_string(cfg).unwrap_or_else(|_| "{}".to_string());
+    let no_gl = args.no_webgl2;
+    let no_pf = args.no_pred_fixes;
+
+    let bootstrap = format!(
+        "(() => {{\n\
+           const c = {cfg_json};\n\
+           try {{\n\
+             const ov = JSON.parse(localStorage.getItem('tight_config_override') || 'null');\n\
+             if (ov && typeof ov === 'object') Object.assign(c, ov);\n\
+           }} catch (_) {{}}\n\
+           if ({no_gl}) c.webgl2_shim = false;\n\
+           if ({no_pf}) c.pred_fixes = false;\n\
+           window.__TIGHT_CONFIG = c;\n\
+         }})();\n"
+    );
+
+    format!("{bootstrap}\n{JS_WEBGL2_SHIM}\n{JS_PRED_FIXES}\n{JS_HUD}")
+}
+
+#[cfg(target_os = "windows")]
+fn build_browser_args(cfg: &TightConfig) -> String {
+    let mut args: Vec<&str> = Vec::new();
+    let mut disabled: Vec<&str> = Vec::new();
+
+    args.push(match cfg.angle_backend.as_str() {
+        "d3d11on12" => "--use-angle=d3d11on12",
+        "vulkan" => "--use-angle=vulkan",
+        "gl" => "--use-angle=gl",
+        _ => "--use-angle=d3d11",
+    });
+
+    if cfg.uncapped_fps {
+        args.push("--disable-frame-rate-limit");
+        args.push("--disable-gpu-vsync");
+    }
+
+    if cfg.disable_throttling {
+        args.push("--disable-background-timer-throttling");
+        args.push("--disable-backgrounding-occluded-windows");
+        args.push("--disable-renderer-backgrounding");
+        disabled.push("CalculateNativeWinOcclusion");
+    }
+
+    if cfg.raw_mouse_events {
+        disabled.push("ResamplingInputEvents");
+        disabled.push("InputEventPrediction");
+    }
+
+    let disabled_arg;
+    if !disabled.is_empty() {
+        disabled_arg = format!("--disable-features={}", disabled.join(","));
+        args.push(&disabled_arg);
+    }
+
+    args.join(" ")
+}
+
+#[cfg(target_os = "windows")]
+fn set_timer_1ms() {
+    #[link(name = "winmm")]
+    unsafe extern "system" {
+        fn timeBeginPeriod(u_period: u32) -> u32;
+    }
+    unsafe {
+        timeBeginPeriod(1);
+    }
+}
+
+fn main() -> anyhow::Result<()> {
+    let args = Args::parse();
+    let mut cfg = TightConfig::load();
+    if args.fullscreen {
+        cfg.fullscreen = true;
+    }
+
+    #[cfg(target_os = "windows")]
+    set_timer_1ms();
+
+    let event_loop = EventLoopBuilder::<TightEvent>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+
+    let window = WindowBuilder::new()
+        .with_title(format!("TightClient {}", env!("CARGO_PKG_VERSION")))
+        .with_inner_size(LogicalSize::new(1280.0, 720.0))
+        .with_fullscreen(cfg.fullscreen.then_some(Fullscreen::Borderless(None)))
+        .build(&event_loop)?;
+
+    let user_data = TightConfig::app_data_dir().join("UserData");
+    std::fs::create_dir_all(&user_data)?;
+    let mut web_context = wry::WebContext::new(Some(user_data));
+
+    let init_script = build_init_script(&cfg, &args);
+
+    let mut builder = WebViewBuilder::with_web_context(&mut web_context)
+        .with_url(&args.url)
+        .with_devtools(cfg!(debug_assertions) || args.devtools)
+        .with_initialization_script(&init_script)
+        .with_ipc_handler(move |req: wry::http::Request<String>| {
+            let Ok(val) = serde_json::from_str::<serde_json::Value>(req.body()) else {
+                return;
+            };
+            match val.get("action").and_then(|v| v.as_str()) {
+                Some("save_config") => {
+                    if let Some(cfg_val) = val.get("config")
+                        && let Ok(new_cfg) = serde_json::from_value::<TightConfig>(cfg_val.clone())
+                    {
+                        let _ = new_cfg.save();
+                    }
+                }
+                Some("set_fullscreen") => {
+                    let fs = val.get("value").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let _ = proxy.send_event(TightEvent::SetFullscreen(fs));
+                }
+                _ => {}
+            }
+        });
+
+    #[cfg(target_os = "windows")]
+    {
+        use wry::WebViewBuilderExtWindows;
+        builder = builder.with_additional_browser_args(&build_browser_args(&cfg));
+    }
+
+    let webview = builder.build(&window)?;
+
+    event_loop.run(move |event, _, control_flow| {
+        *control_flow = ControlFlow::Wait;
+        let _keep_alive = &webview;
+
+        match event {
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => *control_flow = ControlFlow::Exit,
+            Event::UserEvent(TightEvent::SetFullscreen(fs)) => {
+                window.set_fullscreen(fs.then_some(Fullscreen::Borderless(None)));
+            }
+            _ => {}
+        }
+    });
+}
