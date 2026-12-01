@@ -149,36 +149,6 @@
     o.renderCanvas = wrapped;
   });
 
-  // Ahead (+1 tick) mode + deduplicate mid-tick recordInput entries so rapid start/stop
-  // flushes never push 2+ commands for the same server tick into commandHistory.
-  watch("commandHistory", (o) => typeof o.getExtrapolateLeadTicks === "function", (zb) => {
-    if (zb.__ccAhead) return;
-    zb.__ccAhead = true;
-
-    const origLead = zb.getExtrapolateLeadTicks;
-    zb.getExtrapolateLeadTicks = function (rttMs, tickMs) {
-      const base = origLead.call(this, rttMs, tickMs);
-      return this.isEnabled() ? Math.min(base + 1, 120) : base;
-    };
-
-    if (typeof zb.recordInput === "function") {
-      const origRec = zb.recordInput;
-      let lastRecPkt = -1;
-      zb.recordInput = function (input, heldKeys) {
-        const pkt = gameState ? gameState.packetNumber : -2;
-        const prevLen = this.commandHistory.length;
-        const res = origRec.call(this, input, heldKeys);
-        if (pkt === lastRecPkt && prevLen > 0 && this.commandHistory.length > prevLen) {
-          // Same server tick: replace previous entry instead of adding an extra simulated tick.
-          const newest = this.commandHistory.pop();
-          this.commandHistory[this.commandHistory.length - 1] = newest;
-        }
-        lastRecPkt = pkt;
-        return res;
-      };
-    }
-  });
-
   // Cap `HM` (native FPS HUD) pingSamples array so it doesn't grow to 1000+ entries & O(N) shift/reduce every frame.
   watch("pingSamples", (o) => typeof o.render === "function" && Array.isArray(o.frameIntervals), (o) => {
     if (o.__ccHmPatched) return;

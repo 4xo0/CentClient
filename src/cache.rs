@@ -48,11 +48,23 @@ mod imp {
                 let Ok(key) = u64::from_str_radix(stem, 16) else {
                     continue;
                 };
-                if let Ok(bytes) = std::fs::read(&path)
+                if let Ok(mut bytes) = std::fs::read(&path)
                     && !bytes.is_empty()
                 {
                     let ct = std::fs::read_to_string(dir.join(format!("{stem}.ct")))
                         .unwrap_or_else(|_| "application/octet-stream".to_string());
+                    if ct.contains("javascript") && bytes.len() >= 100_000 {
+                        let orig_len = bytes.len();
+                        let patched = patch_bundle("cached.js", bytes);
+                        if !patched.is_empty() {
+                            if patched.len() != orig_len {
+                                let _ = std::fs::write(&path, &patched);
+                            }
+                            bytes = patched;
+                        } else {
+                            continue;
+                        }
+                    }
                     loaded.insert(key, (bytes, ct));
                 }
             }
@@ -146,6 +158,21 @@ mod imp {
         const NEW_XG_FRAC: &str = "const h=t-d;if(h>0){if(s)s(e,h);else{e.x+=e.vx*h;e.y+=e.vy*h;if(f){const t=f.x+e.radius,r=f.x+f.width-e.radius,u=f.y+e.radius,v=f.y+f.height-e.radius;if(e.x<t)e.x=t;else if(e.x>r)e.x=r;if(e.y<u)e.y=u;else if(e.y>v)e.y=v}if(i.length>0){const w=zg(e.x,e.y,e.vx,e.vy,e.radius,i);if(w.hit){e.x=w.x;e.y=w.y}}}}return e}";
         if s.contains(OLD_XG_FRAC) {
             s = s.replacen(OLD_XG_FRAC, NEW_XG_FRAC, 1);
+        }
+
+        // Fix 1-tick timeline offset in fy/dy (`d - (m - 1) * p` -> `d - m * p`) so stopping
+        // matches server stop position with zero backward snap / forward rubberband, and clamp
+        // command tick offsets <= leadTicks so sy() never overshoots.
+        const OLD_FY: &str = "function fy(e,t,r,i,a,n,o){const l=a-(Math.min(r/i,n)-1)*i,s=[];let f=0,d=t??[],h=o||null;for(let t=0;t<e.length;t++){const r=e[t];if(!r.heldKeys)continue;const a=(r.time-l)/i;if(!Number.isFinite(a))continue;const n=Math.round(a),o=Math.abs(n-a)<1e-6?n:a;void 0!==r.mouseDown&&(h=r.mouseDown?{x:r.mouseDown.x,y:r.mouseDown.y}:null),o<=f?d=r.heldKeys:(s.push({ticks:o-f,heldKeys:d,mouse:h}),f=o,d=r.heldKeys)}return f<n&&s.push({ticks:n-f,heldKeys:d,mouse:h}),s}";
+        const NEW_FY: &str = "function fy(e,t,r,i,a,n,o){const l=a-Math.min(r/i,n)*i,s=[];let f=0,d=t??[],h=o||null;for(let t=0;t<e.length;t++){const r=e[t];if(!r.heldKeys)continue;const a=(r.time-l)/i;if(!Number.isFinite(a))continue;const c=Math.round(a),u=Math.min(n,Math.abs(c-a)<1e-6?c:a);void 0!==r.mouseDown&&(h=r.mouseDown?{x:r.mouseDown.x,y:r.mouseDown.y}:null),u<=f?d=r.heldKeys:(s.push({ticks:u-f,heldKeys:d,mouse:h}),f=u,d=r.heldKeys)}return f<n&&s.push({ticks:n-f,heldKeys:d,mouse:h}),s}";
+        if s.contains(OLD_FY) {
+            s = s.replacen(OLD_FY, NEW_FY, 1);
+        }
+
+        const OLD_DY: &str = "const g=Math.min(s,120),p=1e3/e.serverTickRate,m=Math.min(f/p,g),y=d-(m-1)*p,x=[];let _=0;const v=e=>u?Fp(e||[],u):e||[];let k=null;b&&b.mouse&&b.mouse.active?k={active:!0,x:b.mouse.x,y:b.mouse.y,heldKeys:v(b.heldKeys)}:b&&b.heldKeys&&b.heldKeys.length>0&&(k={active:!1,x:null,y:null,heldKeys:v(b.heldKeys)});for(let e=0;e<n.length;e++){const t=n[e];let r;if(Number.isFinite(t.time)&&Number.isFinite(y)){r=(t.time-y)/p;const e=Math.round(r);Math.abs(e-r)<1e-6&&(r=e)}else r=Math.floor(g)-1-(n.length-1-e);r<=_?k=t:(x.push({ticks:r-_,cmd:k}),_=r,k=t)}if(_<g){let t=k,r=_;void 0!==e.mouseDown&&null!==e.mouseDown?(k&&k.active||(r=Math.max(_,Math.min(g,m-1))),r>_&&x.push({ticks:r-_,cmd:k}),t={active:!0,x:e.mouseDown.x,y:e.mouseDown.y,heldKeys:v(e.keys&&e.keys.get?e.keys.get():[])}):null===e.mouseDown&&k&&k.active&&(t={active:!1,x:null,y:null,heldKeys:v(e.keys&&e.keys.get?e.keys.get():[])}),r<g&&x.push({ticks:g-r,cmd:t})}";
+        const NEW_DY: &str = "const g=Math.min(s,120),p=1e3/e.serverTickRate,m=Math.min(f/p,g),y=d-m*p,x=[];let _=0;const v=e=>u?Fp(e||[],u):e||[];let k=null;b&&b.mouse&&b.mouse.active?k={active:!0,x:b.mouse.x,y:b.mouse.y,heldKeys:v(b.heldKeys)}:b&&b.heldKeys&&b.heldKeys.length>0&&(k={active:!1,x:null,y:null,heldKeys:v(b.heldKeys)});for(let e=0;e<n.length;e++){const t=n[e];let r;if(Number.isFinite(t.time)&&Number.isFinite(y)){r=(t.time-y)/p;const e=Math.round(r);Math.abs(e-r)<1e-6&&(r=e)}else r=Math.floor(g)-1-(n.length-1-e);r>g&&(r=g);r<=_?k=t:(x.push({ticks:r-_,cmd:k}),_=r,k=t)}if(_<g){let t=k,r=_;void 0!==e.mouseDown&&null!==e.mouseDown?(k&&k.active||(r=Math.max(_,Math.min(g,m))),r>_&&x.push({ticks:r-_,cmd:k}),t={active:!0,x:e.mouseDown.x,y:e.mouseDown.y,heldKeys:v(e.keys&&e.keys.get?e.keys.get():[])}):null===e.mouseDown&&k&&k.active&&(r=g,r>_&&x.push({ticks:r-_,cmd:k}),t={active:!1,x:null,y:null,heldKeys:v(e.keys&&e.keys.get?e.keys.get():[])}),r<g&&x.push({ticks:g-r,cmd:t})}";
+        if s.contains(OLD_DY) {
+            s = s.replacen(OLD_DY, NEW_DY, 1);
         }
 
         s.into_bytes()
