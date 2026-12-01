@@ -46,25 +46,6 @@
     #cc-hud{position:fixed;top:8px;left:8px;z-index:999998;pointer-events:none;
       font:11px/1.35 Consolas,ui-monospace,monospace;color:#d4d4d8;
       background:rgba(9,9,11,.78);border:1px solid #27272a;padding:4px 7px;white-space:pre}
-    #cc-menu{display:none;position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);
-      z-index:1000000;width:310px;background:#09090b;color:#e4e4e7;
-      border:1px solid #27272a;padding:12px 14px;font:12px/1.4 Consolas,ui-monospace,monospace}
-    #cc-menu .cc-hd{display:flex;justify-content:space-between;align-items:baseline;
-      border-bottom:1px solid #27272a;padding-bottom:6px;margin-bottom:8px}
-    #cc-menu .cc-hd b{font-size:12px;color:#fafafa}
-    #cc-menu .cc-hd span{font-size:10px;color:#71717a}
-    #cc-menu .cc-row{display:flex;justify-content:space-between;align-items:center;
-      padding:4px 0;cursor:pointer}
-    #cc-menu .cc-row small{color:#71717a;font-size:10px;margin-left:6px}
-    #cc-menu input[type=checkbox]{accent-color:#e4e4e7;cursor:pointer}
-    #cc-menu select{background:#18181b;color:#e4e4e7;border:1px solid #27272a;
-      font:11px Consolas,monospace;padding:2px 6px}
-    #cc-note{display:none;margin-top:8px;padding:4px 6px;border:1px solid #3f3f46;
-      background:#18181b;color:#a1a1aa;font-size:10.5px}
-    #cc-menu .cc-ft{display:flex;gap:6px;margin-top:10px}
-    #cc-menu button{flex:1;background:#18181b;color:#e4e4e7;border:1px solid #3f3f46;
-      padding:5px;font:11px Consolas,monospace;cursor:pointer}
-    #cc-menu button:hover{background:#27272a}
     #cc-loader{position:fixed;inset:0;z-index:999990;background:#222222;display:flex;
       flex-direction:column;gap:12px;align-items:center;justify-content:center;pointer-events:none;
       opacity:0;visibility:hidden;transition:opacity .12s ease,visibility .12s ease}
@@ -73,19 +54,21 @@
       border-top-color:rgba(255,255,255,.78);border-radius:50%;animation:cc-spin .7s linear infinite}
     #cc-loader span{font:12px Consolas,ui-monospace,monospace;color:rgba(255,255,255,.55);letter-spacing:.4px}
     @keyframes cc-spin{to{transform:rotate(360deg)}}
+    #cc-settings-panel .cc-chk{float:right;margin-top:4px;cursor:pointer}
+    #cc-settings-panel .cc-note{grid-column:1/-1;font-size:13px;color:#d6e5ff;padding:4px 2px;
+      display:none;justify-content:space-between;align-items:center}
   `;
 
   const TOGGLES = [
-    ["cc-webgl2", "webgl2_shim", "webgl2-sdf", "reload"],
-    ["cc-pred", "pred_fixes", "native pred fixes", "reload"],
-    ["cc-uncap", "uncapped_fps", "uncapped fps", "restart"],
-    ["cc-rawmouse", "raw_mouse_events", "no input resample", "restart"],
-    ["cc-throttle", "disable_throttling", "no bg throttle", "restart"],
-    ["cc-hud-chk", "show_hud", "hud", ""],
+    ["webgl2_shim", "WebGL2 Renderer", "reload"],
+    ["pred_fixes", "Native Pred Fixes", "reload"],
+    ["uncapped_fps", "Uncapped FPS", "restart"],
+    ["raw_mouse_events", "No Input Resample", "restart"],
+    ["disable_throttling", "No BG Throttle", "restart"],
+    ["show_hud", "Telemetry HUD", ""],
   ];
 
   let hudEl = null;
-  let menuEl = null;
   let loaderEl = null;
   let pendingLoading = false;
 
@@ -93,6 +76,126 @@
     pendingLoading = Boolean(active);
     if (loaderEl) loaderEl.classList.toggle("on", pendingLoading);
   };
+
+  function buildSettingsPanel() {
+    const panel = document.createElement("div");
+    panel.id = "cc-settings-panel";
+    panel.className = "settings-container";
+    panel.style.display = "none";
+
+    const note = document.createElement("div");
+    note.className = "cc-note";
+    const noteText = document.createElement("span");
+    const reloadBtn = document.createElement("input");
+    reloadBtn.type = "button";
+    reloadBtn.className = "settings-button";
+    reloadBtn.value = "Reload";
+    reloadBtn.onclick = () => location.reload();
+    note.append(noteText, reloadBtn);
+
+    function showNote(tag) {
+      if (!tag) return;
+      noteText.textContent = tag === "reload" ? "Reload page to apply." : "Restart CentClient to apply.";
+      reloadBtn.style.display = tag === "reload" ? "" : "none";
+      note.style.display = "flex";
+    }
+
+    for (const [key, label, tag] of TOGGLES) {
+      const row = document.createElement("label");
+      row.className = "settings-label";
+      row.textContent = label;
+      const chk = document.createElement("input");
+      chk.type = "checkbox";
+      chk.className = "settings-setting cc-chk";
+      chk.checked = Boolean(cfg[key]);
+      chk.onchange = () => {
+        cfg[key] = chk.checked;
+        saveConfig();
+        if (key === "show_hud" && hudEl) {
+          hudEl.style.display = cfg.show_hud ? "block" : "none";
+          if (cfg.show_hud && !window.__CENT_GL_STATS?.active) startRafCounter();
+        }
+        showNote(tag);
+      };
+      row.appendChild(chk);
+      panel.appendChild(row);
+    }
+
+    const capRow = document.createElement("label");
+    capRow.className = "settings-label";
+    capRow.textContent = "FPS Cap";
+    const capSel = document.createElement("select");
+    capSel.className = "settings-select";
+    for (const [val, txt] of [["0", "Uncapped"], ["1000", "1000"], ["500", "500"], ["360", "360"], ["240", "240"], ["144", "144"]]) {
+      const opt = document.createElement("option");
+      opt.value = val;
+      opt.textContent = txt;
+      capSel.appendChild(opt);
+    }
+    capSel.value = String(cfg.fps_cap ?? 1000);
+    capSel.onchange = () => {
+      cfg.fps_cap = Number(capSel.value) || 0;
+      saveConfig();
+    };
+    capRow.appendChild(capSel);
+    panel.appendChild(capRow);
+
+    const angRow = document.createElement("label");
+    angRow.className = "settings-label";
+    angRow.textContent = "ANGLE";
+    const angSel = document.createElement("select");
+    angSel.className = "settings-select";
+    for (const v of ["d3d11", "d3d11on12", "vulkan", "gl"]) {
+      const opt = document.createElement("option");
+      opt.value = v;
+      opt.textContent = v;
+      angSel.appendChild(opt);
+    }
+    angSel.value = cfg.angle_backend || "d3d11";
+    angSel.onchange = () => {
+      cfg.angle_backend = angSel.value;
+      saveConfig();
+      showNote("restart");
+    };
+    angRow.appendChild(angSel);
+    panel.appendChild(angRow);
+
+    panel.appendChild(note);
+    return panel;
+  }
+
+  function injectNativeSettingsTab() {
+    const cats = document.querySelector(".settings-categories");
+    if (!cats || cats.querySelector("[data-cc-tab]")) return;
+    const nativeContainer = cats.nextElementSibling;
+    if (!nativeContainer || !nativeContainer.classList.contains("settings-container")) return;
+
+    const tabBtn = document.createElement("button");
+    tabBtn.type = "button";
+    tabBtn.className = "settings-category";
+    tabBtn.dataset.ccTab = "1";
+    tabBtn.textContent = "CentClient";
+
+    const panel = buildSettingsPanel();
+    nativeContainer.insertAdjacentElement("afterend", panel);
+
+    tabBtn.onclick = () => {
+      for (const b of cats.querySelectorAll(".settings-category")) b.classList.remove("active");
+      tabBtn.classList.add("active");
+      nativeContainer.style.display = "none";
+      panel.style.display = "grid";
+    };
+
+    cats.addEventListener("click", (e) => {
+      const btn = e.target.closest(".settings-category");
+      if (!btn || btn === tabBtn) return;
+      tabBtn.classList.remove("active");
+      panel.style.display = "none";
+      nativeContainer.style.display = "";
+    });
+
+    cats.appendChild(tabBtn);
+  }
 
   function mount() {
     if (!document.body || hudEl) return;
@@ -112,61 +215,6 @@
     hudEl.style.display = cfg.show_hud ? "block" : "none";
     document.body.appendChild(hudEl);
 
-    menuEl = document.createElement("div");
-    menuEl.id = "cc-menu";
-    menuEl.innerHTML =
-      `<div class="cc-hd"><b>cent-client</b><span>F8 bench · F9 menu · F11 fs</span></div>` +
-      TOGGLES.map(
-        ([id, key, label, tag]) =>
-          `<label class="cc-row"><span>${label}${tag ? `<small>(${tag})</small>` : ""}</span>` +
-          `<input type="checkbox" id="${id}" ${cfg[key] ? "checked" : ""}></label>`
-      ).join("") +
-      `<div class="cc-row"><span>fps cap</span>` +
-      `<select id="cc-fpscap"><option value="0">uncapped</option><option value="1000">1000</option>` +
-      `<option value="500">500</option><option value="360">360</option><option value="240">240</option>` +
-      `<option value="144">144</option></select></div>` +
-      `<div class="cc-row"><span>angle<small>(restart)</small></span>` +
-      `<select id="cc-angle"><option value="d3d11">d3d11</option><option value="d3d11on12">d3d11on12</option>` +
-      `<option value="vulkan">vulkan</option><option value="gl">gl</option></select></div>` +
-      `<div id="cc-note"></div>` +
-      `<div class="cc-ft"><button id="cc-reload">reload</button><button id="cc-close">close</button></div>`;
-    document.body.appendChild(menuEl);
-
-    const noteEl = document.getElementById("cc-note");
-    const angleEl = document.getElementById("cc-angle");
-    const capEl = document.getElementById("cc-fpscap");
-    angleEl.value = cfg.angle_backend || "d3d11";
-    capEl.value = String(cfg.fps_cap ?? 1000);
-    capEl.onchange = () => {
-      cfg.fps_cap = Number(capEl.value) || 0;
-      saveConfig();
-    };
-
-    for (const [id, key, , tag] of TOGGLES) {
-      document.getElementById(id).onchange = (e) => {
-        cfg[key] = e.target.checked;
-        saveConfig();
-        if (key === "show_hud") {
-          hudEl.style.display = cfg.show_hud ? "block" : "none";
-          if (cfg.show_hud && !window.__CENT_GL_STATS?.active) startRafCounter();
-        }
-        if (tag) {
-          noteEl.textContent = tag === "reload" ? "reload page to apply" : "restart client to apply";
-          noteEl.style.display = "block";
-        }
-      };
-    }
-
-    angleEl.onchange = () => {
-      cfg.angle_backend = angleEl.value;
-      saveConfig();
-      noteEl.textContent = "restart client to apply";
-      noteEl.style.display = "block";
-    };
-
-    document.getElementById("cc-reload").onclick = () => location.reload();
-    document.getElementById("cc-close").onclick = () => (menuEl.style.display = "none");
-
     if (cfg.show_hud && !window.__CENT_GL_STATS?.active) startRafCounter();
 
     setInterval(() => {
@@ -180,90 +228,17 @@
         hudEl.textContent = `2d ${rafFps}fps`;
       }
     }, 250);
-  }
 
-  let benchRec = false;
-  let benchLast = 0;
-  let benchStart = 0;
-  let benchDts = [];
-  let benchDc = 0;
-  let benchDcN = 0;
-  let benchEl = null;
-
-  function ensureBenchEl() {
-    if (benchEl) return benchEl;
-    benchEl = document.createElement("div");
-    benchEl.style.cssText =
-      "position:fixed;bottom:10px;left:10px;z-index:1000001;background:#09090b;" +
-      "color:#e4e4e7;border:1px solid #27272a;padding:6px 9px;" +
-      "font:11px/1.4 Consolas,ui-monospace,monospace;white-space:pre;display:none;";
-    document.body.appendChild(benchEl);
-    return benchEl;
-  }
-
-  function benchLoop(now) {
-    if (!benchRec) return;
-    if (benchLast > 0) {
-      const dt = now - benchLast;
-      if (dt > 0 && dt < 2000) benchDts.push(dt);
-      const g = window.__CENT_GL_STATS;
-      if (g?.active) { benchDc += g.drawCalls; benchDcN++; }
-    }
-    benchLast = now;
-    if ((benchDts.length & 15) === 0 && benchEl) {
-      const sec = ((now - benchStart) / 1000).toFixed(1);
-      const cur = benchDts.length ? Math.round(1000 / benchDts[benchDts.length - 1]) : 0;
-      benchEl.textContent = `BENCH REC ${sec}s | ${benchDts.length} frames | ~${cur} fps  (F8 stop)`;
-    }
-    requestAnimationFrame(benchLoop);
-  }
-
-  function toggleBench() {
-    const el = ensureBenchEl();
-    el.style.display = "block";
-    if (!benchRec) {
-      benchDts = []; benchDc = 0; benchDcN = 0; benchLast = 0;
-      benchStart = performance.now();
-      benchRec = true;
-      el.textContent = "BENCH REC 0.0s (F8 stop)";
-      requestAnimationFrame(benchLoop);
-      return;
-    }
-    benchRec = false;
-    if (benchDts.length < 10) { el.textContent = "BENCH: too few frames"; return; }
-    const s = benchDts.slice().sort((a, b) => a - b);
-    const pct = (p) => s[Math.min(s.length - 1, Math.floor(s.length * p))];
-    const total = benchDts.reduce((a, b) => a + b, 0);
-    const avgMs = total / benchDts.length;
-    const medMs = pct(0.5);
-    const p95Ms = pct(0.95);
-    const p99Ms = pct(0.99);
-    const maxMs = s[s.length - 1];
-    const avgFps = 1000 / avgMs;
-    const low1Fps = 1000 / p99Ms;
-    const stutters = benchDts.filter((d) => d > medMs * 2).length;
-    const env = window.__CENT_GL_STATS?.active ? "CentClient (WebGL2-SDF)" : "CentClient (Canvas2D)";
-    const avgDc = benchDcN > 0 ? (benchDc / benchDcN).toFixed(1) : "-";
-    const md = `| ${env} | ${avgFps.toFixed(1)} | ${low1Fps.toFixed(1)} | ${avgMs.toFixed(2)} ms | ${p99Ms.toFixed(2)} ms | ${maxMs.toFixed(1)} ms | ${stutters} | ${avgDc} |`;
-    el.textContent =
-      `${env} (${(total / 1000).toFixed(1)}s, ${benchDts.length} frames)\n` +
-      `avg: ${avgFps.toFixed(1)} fps (${avgMs.toFixed(2)}ms) | 1% low: ${low1Fps.toFixed(1)} fps (${p99Ms.toFixed(2)}ms)\n` +
-      `p95: ${p95Ms.toFixed(2)}ms | max: ${maxMs.toFixed(1)}ms | stutters(>2x): ${stutters} | dc: ${avgDc}\n` +
-      `[copied markdown row — F8 to record again]`;
-    console.log("[evades-bench]\n" + md);
-    try { navigator.clipboard.writeText(md); } catch (_) {}
+    const appRoot = document.getElementById("app") || document.body;
+    const obs = new MutationObserver(() => {
+      if (appRoot.querySelector(".settings-categories")) injectNativeSettingsTab();
+    });
+    obs.observe(appRoot, { childList: true, subtree: true });
+    injectNativeSettingsTab();
   }
 
   window.addEventListener("keydown", (e) => {
-    if (e.key === "F8") {
-      e.preventDefault();
-      e.stopPropagation();
-      toggleBench();
-    } else if (e.key === "F9") {
-      e.preventDefault();
-      e.stopPropagation();
-      if (menuEl) menuEl.style.display = menuEl.style.display === "none" ? "block" : "none";
-    } else if (e.key === "F11") {
+    if (e.key === "F11") {
       e.preventDefault();
       e.stopPropagation();
       cfg.fullscreen = !cfg.fullscreen;
