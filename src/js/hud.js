@@ -66,11 +66,12 @@
       padding:5px;font:11px Consolas,monospace;cursor:pointer}
     #cc-menu button:hover{background:#27272a}
     #cc-loader{position:fixed;inset:0;z-index:999990;background:#333333;display:flex;
-      align-items:center;justify-content:center;pointer-events:none;
+      flex-direction:column;gap:12px;align-items:center;justify-content:center;pointer-events:none;
       opacity:0;visibility:hidden;transition:opacity .12s ease,visibility .12s ease}
     #cc-loader.on{opacity:1;visibility:visible}
     #cc-loader i{width:28px;height:28px;border:2px solid rgba(255,255,255,.14);
       border-top-color:rgba(255,255,255,.78);border-radius:50%;animation:cc-spin .7s linear infinite}
+    #cc-loader span{font:12px Consolas,ui-monospace,monospace;color:rgba(255,255,255,.55);letter-spacing:.4px}
     @keyframes cc-spin{to{transform:rotate(360deg)}}
   `;
 
@@ -102,7 +103,7 @@
 
     loaderEl = document.createElement("div");
     loaderEl.id = "cc-loader";
-    loaderEl.innerHTML = "<i></i>";
+    loaderEl.innerHTML = "<i></i><span>Cent Client loading</span>";
     if (pendingLoading) loaderEl.classList.add("on");
     document.body.appendChild(loaderEl);
 
