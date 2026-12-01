@@ -219,12 +219,11 @@ mod imp {
             changed = true;
         }
 
-        // Flush mouse steering mid-tick (up to 2x/server-tick) using nu's authoritative active state
-        // so mouse turns respond immediately without rewriting past ticks in dy().
-        const OLD_NU_MM: &str = "this.x=(i.pageX-t.left)/r,this.y=(i.pageY-t.top)/r}onMouseDown(e){";
-        const NEW_NU_MM: &str = "this.x=(i.pageX-t.left)/r,this.y=(i.pageY-t.top)/r;if(!this.inputBlocked&&this.gameState&&!this.gameState.initial&&!this.gameState.disconnected&&!this.gameState.usingGamepad&&window.__CC_CAMERA){const a=pb.get();if(a.enableMouseMovement&&(a.toggleMouseMovement?this.mouseMovementToggled:this.isKeyTypeHeld(Fh.ENABLE_MOUSE_KEY))&&!this.isPointerOverButton()){const n=performance.now(),o=this.gameState.serverTickRate>0?500/this.gameState.serverTickRate:16;if(n-(this._ccLastMouseFlush||0)>=o){this._ccLastMouseFlush=n;const l=this.gameState.mouseDown;this.updateMouseDirection(this.gameState,window.__CC_CAMERA);const s=this.gameState.mouseDown;if(s&&(!l||l.x!==s.x||l.y!==s.y))this.gameState.processInputs()}}}}onMouseDown(e){";
-        if s.contains(OLD_NU_MM) {
-            s = s.replacen(OLD_NU_MM, NEW_NU_MM, 1);
+        // Revert continuous mousemove mid-tick flush if previously cached (keep WS send rate at safe 30Hz).
+        const PREV_NU_MM: &str = "this.x=(i.pageX-t.left)/r,this.y=(i.pageY-t.top)/r;if(!this.inputBlocked&&this.gameState&&!this.gameState.initial&&!this.gameState.disconnected&&!this.gameState.usingGamepad&&window.__CC_CAMERA){const a=pb.get();if(a.enableMouseMovement&&(a.toggleMouseMovement?this.mouseMovementToggled:this.isKeyTypeHeld(Fh.ENABLE_MOUSE_KEY))&&!this.isPointerOverButton()){const n=performance.now(),o=this.gameState.serverTickRate>0?500/this.gameState.serverTickRate:16;if(n-(this._ccLastMouseFlush||0)>=o){this._ccLastMouseFlush=n;const l=this.gameState.mouseDown;this.updateMouseDirection(this.gameState,window.__CC_CAMERA);const s=this.gameState.mouseDown;if(s&&(!l||l.x!==s.x||l.y!==s.y))this.gameState.processInputs()}}}}onMouseDown(e){";
+        const ORIG_NU_MM: &str = "this.x=(i.pageX-t.left)/r,this.y=(i.pageY-t.top)/r}onMouseDown(e){";
+        if s.contains(PREV_NU_MM) {
+            s = s.replacen(PREV_NU_MM, ORIG_NU_MM, 1);
             changed = true;
         }
 
