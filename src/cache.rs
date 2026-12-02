@@ -252,12 +252,16 @@ mod imp {
             "onMouseMove(e){this._ccRectResize||(this._ccRectResize=!0,window.addEventListener(\"resize\",()=>{this._ccRect=null},{passive:!0}));const t=this._ccRect||(this._ccRect=this.canvas.getBoundingClientRect()),_rx=window.innerWidth/this.canvas.width,_ry=window.innerHeight/this.canvas.height,r=_rx<_ry?_rx:_ry;",
         ),
         (
-            "this.canvas.addEventListener(\"mousemove\",a),",
             "this.canvas.addEventListener(\"onpointerrawupdate\"in window?\"pointerrawupdate\":\"mousemove\",a,{passive:!0}),",
+            "this.canvas.addEventListener(\"mousemove\",a,{passive:!0}),",
         ),
         (
-            "this.canvas.removeEventListener(\"mousemove\",a),",
+            "this.canvas.addEventListener(\"mousemove\",a),",
+            "this.canvas.addEventListener(\"mousemove\",a,{passive:!0}),",
+        ),
+        (
             "this.canvas.removeEventListener(\"onpointerrawupdate\"in window?\"pointerrawupdate\":\"mousemove\",a),",
+            "this.canvas.removeEventListener(\"mousemove\",a),",
         ),
         (
             "renderEntitiesEffects(e){const t=this.context.fillStyle,r=this.context,i=r.canvas.width,a=r.canvas.height;if(pb.get().effectBlending){const t={};for(const r of e)for(const e of r.getEffectConfigs())e.internal||null===e.fillColor||(t[e.fillColor]||(t[e.fillColor]=[]),t[e.fillColor].push({entity:r,effectConfig:e}));for(const e in t){r.fillStyle=e,r.beginPath();for(const{entity:i,effectConfig:a}of t[e])i.addEffectPath(r,this.camera,a);r.closePath(),r.fill()}}else for(const t of e){const e=t.getEffectConfigs();if(e&&0!==e.length)for(const n of e){if(n.internal||null===n.fillColor)continue;const e=this.camera.toScale(n.internal?t.radius:n.radius),o=this.camera.getX(t.x),l=this.camera.getY(t.y);o+e<0||o-e>i||l+e<0||l-e>a||(r.beginPath(),t.addEffectPath(r,this.camera,n),r.fillStyle=n.fillColor,r.fill(),r.closePath())}}this.context.fillStyle=t}",
