@@ -475,18 +475,16 @@
   }
 
   function createWebGL2Context2D(canvas) {
-    const glOpts = {
+    const gl = origGetContext.call(canvas, "webgl2", {
       alpha: false,
       antialias: false,
       depth: false,
       stencil: false,
       premultipliedAlpha: true,
       preserveDrawingBuffer: false,
-      desynchronized: true,
+      desynchronized: false,
       powerPreference: "high-performance",
-    };
-    const gl = origGetContext.call(canvas, "webgl2", glOpts)
-      || origGetContext.call(canvas, "webgl2", { ...glOpts, desynchronized: false });
+    });
     if (!gl) return null;
 
     const dbgInfo = gl.getExtension("WEBGL_debug_renderer_info");
