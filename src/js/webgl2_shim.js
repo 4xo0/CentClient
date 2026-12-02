@@ -12,6 +12,15 @@
     atlasEntries: 0,
     frameMs: 0,
     fps: 0,
+    canvasW: 0,
+    canvasH: 0,
+    glVendor: "",
+    glRenderer: "",
+    glVersion: "",
+    renderHist: new Float32Array(120),
+    rafHist: new Float32Array(120),
+    histIdx: 0,
+    histCount: 0,
   });
 
   if (cfg.webgl2_shim === false) return;
@@ -449,6 +458,11 @@
     });
     if (!gl) return null;
 
+    const dbgInfo = gl.getExtension("WEBGL_debug_renderer_info");
+    stats.glVendor = dbgInfo ? String(gl.getParameter(dbgInfo.UNMASKED_VENDOR_WEBGL) || "") : String(gl.getParameter(gl.VENDOR) || "");
+    stats.glRenderer = dbgInfo ? String(gl.getParameter(dbgInfo.UNMASKED_RENDERER_WEBGL) || "") : String(gl.getParameter(gl.RENDERER) || "");
+    stats.glVersion = String(gl.getParameter(gl.VERSION) || "");
+
     const uberProg = createProgram(gl, UBER_VS, UBER_FS);
     const uberViewportLoc = gl.getUniformLocation(uberProg, "uViewport");
     gl.useProgram(uberProg);
@@ -796,6 +810,7 @@
     let frameTex = 0;
     let frameFb = 0;
     let frameStartMs = performance.now();
+    let prevEndMs = frameStartMs;
     let fpsFrames = 0;
     let fpsLastMs = frameStartMs;
     let flushPending = false;
@@ -804,12 +819,22 @@
       flushPending = false;
       flushAll();
       const now = performance.now();
-      stats.frameMs = now - frameStartMs;
+      const renderMs = now - frameStartMs;
+      const rafDt = now - prevEndMs;
+      prevEndMs = now;
+      stats.frameMs = renderMs;
       stats.drawCalls = frameDrawCalls;
       stats.sdfInstances = frameSdf;
       stats.polyTris = framePolyTris;
       stats.texQuads = frameTex;
       stats.fallbackDraws = frameFb;
+      stats.canvasW = lastW;
+      stats.canvasH = lastH;
+      const hi = stats.histIdx;
+      stats.renderHist[hi] = renderMs;
+      stats.rafHist[hi] = rafDt;
+      stats.histIdx = (hi + 1) % 120;
+      if (stats.histCount < 120) stats.histCount++;
       fpsFrames++;
       const dt = now - fpsLastMs;
       if (dt >= 400) {

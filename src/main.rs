@@ -220,6 +220,13 @@ fn main() -> anyhow::Result<()> {
                     let fs = val.get("value").and_then(|v| v.as_bool()).unwrap_or(false);
                     let _ = proxy.send_event(CentEvent::SetFullscreen(fs));
                 }
+                Some("save_log") => {
+                    if let Some(text) = val.get("text").and_then(|v| v.as_str()) {
+                        let dir = CentConfig::app_data_dir();
+                        let _ = std::fs::create_dir_all(&dir);
+                        let _ = std::fs::write(dir.join("centclient.log"), text);
+                    }
+                }
                 _ => {}
             }
         });

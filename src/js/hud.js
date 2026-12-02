@@ -16,6 +16,45 @@
     postIpc({ action: "save_config", config: cfg });
   }
 
+  const errLog = [];
+  function pushErr(tag, msg) {
+    const line = `[${new Date().toISOString().slice(11, 23)}] ${tag}: ${String(msg).slice(0, 220)}`;
+    errLog.push(line);
+    if (errLog.length > 20) errLog.shift();
+  }
+  window.addEventListener("error", (e) => pushErr("err", e.message || e.error));
+  window.addEventListener("unhandledrejection", (e) => pushErr("rej", e.reason));
+  const origConsoleErr = console.error;
+  console.error = function (...args) {
+    pushErr("console.error", args.map((a) => (a && a.message) || String(a)).join(" "));
+    return origConsoleErr.apply(this, args);
+  };
+
+  function summarizeHist(buf, count) {
+    if (!buf || count <= 0) return "n/a";
+    const arr = Array.from(buf.subarray(0, count)).sort((a, b) => a - b);
+    let sum = 0;
+    for (let i = 0; i < arr.length; i++) sum += arr[i];
+    const p = (q) => arr[Math.min(arr.length - 1, Math.floor(arr.length * q))];
+    return `avg=${(sum / arr.length).toFixed(2)}ms p50=${p(0.5).toFixed(2)}ms p95=${p(0.95).toFixed(2)}ms p99=${p(0.99).toFixed(2)}ms max=${arr[arr.length - 1].toFixed(2)}ms`;
+  }
+
+  function formatLogs() {
+    const g = window.__CENT_GL_STATS || {};
+    const lines = [
+      `=== CentClient Diagnostics (${new Date().toISOString()}) ===`,
+      `config: angle=${cfg.angle_backend} uncapped=${cfg.uncapped_fps} fps_cap=${cfg.fps_cap} webgl2=${cfg.webgl2_shim} pred_fixes=${cfg.pred_fixes} raw_mouse=${cfg.raw_mouse_events} no_throttle=${cfg.disable_throttling} fullscreen=${cfg.fullscreen}`,
+      `renderer: active=${Boolean(g.active)} fps=${g.active ? g.fps : rafFps} canvas=${g.canvasW || 0}x${g.canvasH || 0} win=${window.innerWidth}x${window.innerHeight} screen=${screen.width}x${screen.height} dpr=${window.devicePixelRatio}`,
+      `gpu: ${g.glRenderer || "n/a"} | vendor=${g.glVendor || "n/a"} | ${g.glVersion || "n/a"}`,
+      `hw: cores=${navigator.hardwareConcurrency || "?"} mem=${navigator.deviceMemory || "?"}GB ua=${navigator.userAgent}`,
+      `batch: dc=${g.drawCalls || 0} sdf=${g.sdfInstances || 0} tri=${g.polyTris || 0} tex=${g.texQuads || 0} fb=${g.fallbackDraws || 0} atlas=${g.atlasEntries || 0}`,
+      `renderMs (last ${g.histCount || 0}): ${summarizeHist(g.renderHist, g.histCount || 0)}`,
+      `frameDt  (last ${g.histCount || 0}): ${summarizeHist(g.rafHist, g.histCount || 0)}`,
+      `errors (${errLog.length}):${errLog.length ? "\n  " + errLog.join("\n  ") : " none"}`,
+    ];
+    return lines.join("\n");
+  }
+
   let rafFps = 0;
   let rafFrames = 0;
   let rafLast = 0;
@@ -158,6 +197,42 @@
     };
     angRow.appendChild(angSel);
     panel.appendChild(angRow);
+
+    const logRow = document.createElement("label");
+    logRow.className = "settings-label";
+    logRow.textContent = "Diagnostics";
+    const logBtn = document.createElement("input");
+    logBtn.type = "button";
+    logBtn.className = "settings-button";
+    logBtn.style.float = "right";
+    logBtn.value = "Copy Logs";
+    logBtn.onclick = () => {
+      const text = formatLogs();
+      postIpc({ action: "save_log", text });
+      const done = () => {
+        logBtn.value = "Copied!";
+        setTimeout(() => { logBtn.value = "Copy Logs"; }, 1500);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done).catch(() => {
+          try {
+            const ta = document.createElement("textarea");
+            ta.value = text;
+            ta.style.position = "fixed";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand("copy");
+            ta.remove();
+          } catch (_) {}
+          done();
+        });
+      } else {
+        done();
+      }
+    };
+    logRow.appendChild(logBtn);
+    panel.appendChild(logRow);
 
     panel.appendChild(note);
     return panel;
