@@ -229,7 +229,19 @@ mod imp {
         ),
         (
             "render(e,t){this.canvas.width===this.mainCanvas.width+2&&this.canvas.height===this.mainCanvas.height+2||(this.canvas.width=this.mainCanvas.width+2,this.canvas.height=this.mainCanvas.height+2),this.context.clearRect(0,0,this.canvas.width,this.canvas.height);for(const e of this.zones.list())this.drawZone(this.context,e,t);const r=t.x-Math.floor(t.x),i=t.y-Math.floor(t.y);e.drawImage(this.canvas,r,i)}",
+            "render(e,t){const zl=this.zones.list();e.save(),e.translate(t.x-Math.floor(t.x),t.y-Math.floor(t.y));for(let k=0;k<zl.length;k++)this.drawZone(e,zl[k],t);e.restore()}",
+        ),
+        (
             "render(e,t){const w=this.mainCanvas.width+2,h=this.mainCanvas.height+2,fx=Math.floor(t.x),fy=Math.floor(t.y),sc=t.getScale?t.getScale():t.scale,dk=wu(),zl=this.zones.list(),zn=zl.length;let dirty=this.canvas.width!==w||this.canvas.height!==h;if(dirty)this.canvas.width=w,this.canvas.height=h;if(dirty||this._ccFx!==fx||this._ccFy!==fy||this._ccSc!==sc||this._ccTm!==this.tileMode||this._ccDk!==dk||this._ccZn!==zn||this._ccZ0!==zl[0]){this._ccFx=fx,this._ccFy=fy,this._ccSc=sc,this._ccTm=this.tileMode,this._ccDk=dk,this._ccZn=zn,this._ccZ0=zl[0],this.context.clearRect(0,0,w,h);for(let k=0;k<zn;k++)this.drawZone(this.context,zl[k],t)}e.drawImage(this.canvas,t.x-fx,t.y-fy)}",
+            "render(e,t){const zl=this.zones.list();e.save(),e.translate(t.x-Math.floor(t.x),t.y-Math.floor(t.y));for(let k=0;k<zl.length;k++)this.drawZone(e,zl[k],t);e.restore()}",
+        ),
+        (
+            "e.preventDefault(),this.canvas.focus(),this.canvas.blur();",
+            "e.preventDefault();const _ae=document.activeElement;if(_ae&&(\"INPUT\"===_ae.tagName||\"TEXTAREA\"===_ae.tagName))_ae.blur();",
+        ),
+        (
+            "enablePointerEvents(){const e=document.getElementById(\"leaderboard\"),t=document.getElementById(\"chat\");e.style.pointerEvents=\"auto\",t.style.pointerEvents=\"auto\",this.allowButtonPropagation=!0}disablePointerEvents(){const e=document.getElementById(\"leaderboard\"),t=document.getElementById(\"chat\");e.style.pointerEvents=\"none\",t.style.pointerEvents=\"none\",this.allowButtonPropagation=!1}",
+            "enablePointerEvents(){if(this.allowButtonPropagation)return;const e=document.getElementById(\"leaderboard\"),t=document.getElementById(\"chat\");e.style.pointerEvents=\"auto\",t.style.pointerEvents=\"auto\",this.allowButtonPropagation=!0}disablePointerEvents(){if(!this.allowButtonPropagation)return;const e=document.getElementById(\"leaderboard\"),t=document.getElementById(\"chat\");e.style.pointerEvents=\"none\",t.style.pointerEvents=\"none\",this.allowButtonPropagation=!1}",
         ),
         (
             "onMouseMove(e){const t=this.canvas.getBoundingClientRect();let r={};r.x=window.innerWidth/this.canvas.width,r.y=window.innerHeight/this.canvas.height,r=r.x<r.y?r.x:r.y;",
