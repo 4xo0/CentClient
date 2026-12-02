@@ -39,8 +39,15 @@
     return `avg=${(sum / arr.length).toFixed(2)}ms p50=${p(0.5).toFixed(2)}ms p95=${p(0.95).toFixed(2)}ms p99=${p(0.99).toFixed(2)}ms max=${arr[arr.length - 1].toFixed(2)}ms`;
   }
 
+  function formatBucket(label, b) {
+    if (!b || !b.n) return `${label}: n=0`;
+    const fps = b.dt > 0 ? Math.round(1000 / b.dt) : 0;
+    return `${label} (n=${b.n}): ~${fps}fps dt=${b.dt.toFixed(2)}ms render=${b.render.toFixed(2)}ms gap=${b.gap.toFixed(2)}ms [prep=${b.prep.toFixed(2)} area=${b.area.toFixed(2)} ent=${b.ent.toFixed(2)} hud=${b.hud.toFixed(2)} flush=${b.flush.toFixed(2)}]`;
+  }
+
   function formatLogs() {
     const g = window.__CENT_GL_STATS || {};
+    const p = window.__CENT_PROF;
     const lines = [
       `=== CentClient Diagnostics (${new Date().toISOString()}) ===`,
       `config: angle=${cfg.angle_backend} uncapped=${cfg.uncapped_fps} fps_cap=${cfg.fps_cap} webgl2=${cfg.webgl2_shim} pred_fixes=${cfg.pred_fixes} raw_mouse=${cfg.raw_mouse_events} no_throttle=${cfg.disable_throttling} fullscreen=${cfg.fullscreen}`,
@@ -50,9 +57,40 @@
       `batch: dc=${g.drawCalls || 0} sdf=${g.sdfInstances || 0} tri=${g.polyTris || 0} tex=${g.texQuads || 0} fb=${g.fallbackDraws || 0} atlas=${g.atlasEntries || 0}`,
       `renderMs (last ${g.histCount || 0}): ${summarizeHist(g.renderHist, g.histCount || 0)}`,
       `frameDt  (last ${g.histCount || 0}): ${summarizeHist(g.rafHist, g.histCount || 0)}`,
-      `errors (${errLog.length}):${errLog.length ? "\n  " + errLog.join("\n  ") : " none"}`,
     ];
+    if (p) {
+      lines.push(
+        `input: mm=${p.mmHz}Hz (peak ${p.peakMmHz}Hz) pm=${p.pmHz}Hz (peak ${p.peakPmHz}Hz)`,
+        formatBucket("prof idle/wasd", p.idle),
+        formatBucket("prof mouse-on ", p.mdOn),
+        formatBucket("prof mouse-mv ", p.mouse)
+      );
+    }
+    lines.push(`errors (${errLog.length}):${errLog.length ? "\n  " + errLog.join("\n  ") : " none"}`);
     return lines.join("\n");
+  }
+
+  function exportLogs(onDone) {
+    const text = formatLogs();
+    postIpc({ action: "save_log", text });
+    const done = onDone || (() => {});
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done).catch(() => {
+        try {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          ta.remove();
+        } catch (_) {}
+        done();
+      });
+    } else {
+      done();
+    }
   }
 
   let rafFps = 0;
@@ -86,6 +124,7 @@
       font:11px/1.35 Consolas,ui-monospace,monospace;color:#d4d4d8;
       background:rgba(9,9,11,.78);border:1px solid #27272a;padding:4px 7px;white-space:pre}
     #leaderboard,#chat,.input-indicator{contain:layout style paint}
+    #canvas{touch-action:none;user-select:none}
     #cc-loader{position:fixed;inset:0;z-index:999990;background:#222222;display:none;
       flex-direction:column;gap:12px;align-items:center;justify-content:center;pointer-events:none}
     #cc-loader.on{display:flex}
@@ -208,29 +247,10 @@
     logBtn.style.float = "right";
     logBtn.value = "Copy Logs";
     logBtn.onclick = () => {
-      const text = formatLogs();
-      postIpc({ action: "save_log", text });
-      const done = () => {
+      exportLogs(() => {
         logBtn.value = "Copied!";
         setTimeout(() => { logBtn.value = "Copy Logs"; }, 1500);
-      };
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(done).catch(() => {
-          try {
-            const ta = document.createElement("textarea");
-            ta.value = text;
-            ta.style.position = "fixed";
-            ta.style.opacity = "0";
-            document.body.appendChild(ta);
-            ta.select();
-            document.execCommand("copy");
-            ta.remove();
-          } catch (_) {}
-          done();
-        });
-      } else {
-        done();
-      }
+      });
     };
     logRow.appendChild(logBtn);
     panel.appendChild(logRow);
@@ -316,7 +336,7 @@
         const m = mutations[i];
         if (!m.addedNodes.length) continue;
         const tgt = m.target;
-        if (tgt && (tgt.id === "chat" || tgt.id === "leaderboard" || tgt.closest?.("#chat,#leaderboard"))) continue;
+        if (tgt && (tgt.id === "chat" || tgt.id === "leaderboard" || tgt.classList?.contains("input-indicator") || tgt.closest?.("#chat,#leaderboard,.input-indicator"))) continue;
         for (let j = 0; j < m.addedNodes.length; j++) {
           const n = m.addedNodes[j];
           if (n.nodeType === 1 && (n.classList?.contains("settings-categories") || n.querySelector?.(".settings-categories"))) {
@@ -337,6 +357,14 @@
       cfg.fullscreen = !cfg.fullscreen;
       saveConfig();
       postIpc({ action: "set_fullscreen", value: cfg.fullscreen });
+    } else if (e.key === "F8") {
+      e.preventDefault();
+      e.stopPropagation();
+      exportLogs(() => {
+        if (hudEl && cfg.show_hud) {
+          hudEl.textContent = "Diagnostics copied & saved!";
+        }
+      });
     }
   }, true);
 

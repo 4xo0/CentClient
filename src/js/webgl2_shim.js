@@ -23,6 +23,27 @@
     histCount: 0,
   });
 
+  const makeBucket = () => ({ n: 0, dt: 0, render: 0, gap: 0, prep: 0, area: 0, ent: 0, hud: 0, flush: 0 });
+  const prof = (window.__CENT_PROF = {
+    lastMoveMs: 0,
+    mouseDown: false,
+    mmCount: 0,
+    pmCount: 0,
+    rateLastMs: performance.now(),
+    mmHz: 0,
+    pmHz: 0,
+    peakMmHz: 0,
+    peakPmHz: 0,
+    prepMs: 0,
+    areaMs: 0,
+    entMs: 0,
+    hudMs: 0,
+    flushMs: 0,
+    idle: makeBucket(),
+    mouse: makeBucket(),
+    mdOn: makeBucket(),
+  });
+
   if (cfg.webgl2_shim === false) return;
 
   const origGetContext = HTMLCanvasElement.prototype.getContext;
@@ -817,11 +838,14 @@
 
     function onEndOfFrameFlush() {
       flushPending = false;
+      const flushT0 = performance.now();
       flushAll();
       const now = performance.now();
+      const flushMs = now - flushT0;
       const renderMs = now - frameStartMs;
       const rafDt = now - prevEndMs;
       prevEndMs = now;
+      prof.flushMs = flushMs;
       stats.frameMs = renderMs;
       stats.drawCalls = frameDrawCalls;
       stats.sdfInstances = frameSdf;
@@ -835,6 +859,33 @@
       stats.rafHist[hi] = rafDt;
       stats.histIdx = (hi + 1) % 120;
       if (stats.histCount < 120) stats.histCount++;
+      if (rafDt > 0 && rafDt < 100) {
+        const sinceMove = now - prof.lastMoveMs;
+        const b = sinceMove <= 50 ? prof.mouse : (sinceMove > 80 ? (prof.mouseDown ? prof.mdOn : prof.idle) : null);
+        if (b) {
+          b.n++;
+          const a = b.n < 60 ? 1 / b.n : 0.04;
+          const gap = rafDt > renderMs ? rafDt - renderMs : 0;
+          b.dt += (rafDt - b.dt) * a;
+          b.render += (renderMs - b.render) * a;
+          b.gap += (gap - b.gap) * a;
+          b.prep += (prof.prepMs - b.prep) * a;
+          b.area += (prof.areaMs - b.area) * a;
+          b.ent += (prof.entMs - b.ent) * a;
+          b.hud += (prof.hudMs - b.hud) * a;
+          b.flush += (flushMs - b.flush) * a;
+        }
+      }
+      const rdt = now - prof.rateLastMs;
+      if (rdt >= 500) {
+        prof.mmHz = Math.round((prof.mmCount * 1000) / rdt);
+        prof.pmHz = Math.round((prof.pmCount * 1000) / rdt);
+        if (prof.mmHz > prof.peakMmHz) prof.peakMmHz = prof.mmHz;
+        if (prof.pmHz > prof.peakPmHz) prof.peakPmHz = prof.pmHz;
+        prof.mmCount = 0;
+        prof.pmCount = 0;
+        prof.rateLastMs = now;
+      }
       fpsFrames++;
       const dt = now - fpsLastMs;
       if (dt >= 400) {

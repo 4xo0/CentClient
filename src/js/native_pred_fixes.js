@@ -58,9 +58,30 @@
   window.addEventListener("keydown", scheduleInputFlush, false);
   window.addEventListener("keyup", scheduleInputFlush, false);
 
+  let canvasHooked = false;
+  function hookCanvasInput(c) {
+    if (canvasHooked || !c) return;
+    canvasHooked = true;
+    const p = window.__CENT_PROF;
+    c.addEventListener("pointermove", (e) => {
+      e.stopPropagation();
+      if (p) {
+        p.pmCount++;
+        p.lastMoveMs = performance.now();
+      }
+    }, { capture: true, passive: true });
+    c.addEventListener("mousemove", () => {
+      if (p) {
+        p.mmCount++;
+        p.lastMoveMs = performance.now();
+      }
+    }, { capture: true, passive: true });
+  }
+
   function hookRenderer(r) {
     if (!r || r.__ccSortPatched || typeof r.sortEntitiesByZIndex !== "function") return;
     r.__ccSortPatched = true;
+    if (r.context && r.context.canvas) hookCanvasInput(r.context.canvas);
     const origSort = r.sortEntitiesByZIndex;
     let cachedPkt = -1;
     let cachedLen = -1;
@@ -75,6 +96,46 @@
       cachedOut = origSort.call(this, list);
       return cachedOut;
     };
+    const p = window.__CENT_PROF;
+    if (p) {
+      if (typeof r.prepareCanvas === "function") {
+        const origPrep = r.prepareCanvas;
+        r.prepareCanvas = function (s) {
+          const t0 = performance.now();
+          const res = origPrep.call(this, s);
+          p.prepMs = performance.now() - t0;
+          p.mouseDown = Boolean(s && s.mouseDown);
+          return res;
+        };
+      }
+      if (typeof r.renderArea === "function") {
+        const origArea = r.renderArea;
+        r.renderArea = function (s) {
+          const t0 = performance.now();
+          const res = origArea.call(this, s);
+          p.areaMs = performance.now() - t0;
+          return res;
+        };
+      }
+      if (typeof r.renderSortedEntities === "function") {
+        const origEnt = r.renderSortedEntities;
+        r.renderSortedEntities = function (s) {
+          const t0 = performance.now();
+          const res = origEnt.call(this, s);
+          p.entMs = performance.now() - t0;
+          return res;
+        };
+      }
+      if (typeof r.renderHUD === "function") {
+        const origHud = r.renderHUD;
+        r.renderHUD = function (s) {
+          const t0 = performance.now();
+          const res = origHud.call(this, s);
+          p.hudMs = performance.now() - t0;
+          return res;
+        };
+      }
+    }
   }
 
   watch("lastRenderedPacket", (o) => typeof o.renderCanvas === "function", (o) => {
