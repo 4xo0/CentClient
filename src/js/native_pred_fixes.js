@@ -205,7 +205,7 @@
       if (this.jitterWiden) {
         this.__ccIsLocal = true;
         this.jitterWiden = false;
-        if (this.tauMs > 30) this.tauMs = 30;
+        if (this.tauMs > 45) this.tauMs = 45;
       }
 
       const dt = Number.isFinite(frameDt) && frameDt > 0 ? Math.min(frameDt, 50) : 16.6667;
@@ -245,7 +245,7 @@
         }
       }
 
-      return origApply.call(this, tx, ty, vx, vy, dt, minSpeed, decel);
+      return origApply.call(this, tx, ty, vx, vy, dt, minSpeed, this.__ccIsLocal ? false : decel);
     };
   });
 
