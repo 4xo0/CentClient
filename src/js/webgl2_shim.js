@@ -1237,6 +1237,14 @@
         expandBB(rectX + rectW, rectY);
         expandBB(rectX + rectW, rectY + rectH);
         expandBB(rectX, rectY + rectH);
+      } else if (pathKind === 4) {
+        for (let k = 0; k < circleBatch.length; k += 3) {
+          const cx = circleBatch[k], cy = circleBatch[k + 1], cr = circleBatch[k + 2];
+          expandBB(cx - cr, cy - cr);
+          expandBB(cx + cr, cy - cr);
+          expandBB(cx + cr, cy + cr);
+          expandBB(cx - cr, cy + cr);
+        }
       } else {
         let i = 0;
         while (i < pathOps.length) {
@@ -1323,6 +1331,14 @@
         c.rect(rectX, rectY, rectW, rectH);
         return;
       }
+      if (pathKind === 4) {
+        for (let k = 0; k < circleBatch.length; k += 3) {
+          const cx = circleBatch[k], cy = circleBatch[k + 1], cr = circleBatch[k + 2];
+          c.moveTo(cx + cr, cy);
+          c.arc(cx, cy, cr, 0, 6.2831853, false);
+        }
+        return;
+      }
       let i = 0;
       while (i < pathOps.length) {
         const op = pathOps[i++];
@@ -1360,7 +1376,24 @@
             pushTri(x0, y0, _polyPts[k * 2], _polyPts[k * 2 + 1], _polyPts[(k + 1) * 2], _polyPts[(k + 1) * 2 + 1], colU32);
           }
         } else if (n > 4) {
-          // Ear-clipping for concave polygons (e.g. arrows, stars, HUD icons)
+          let sign = 0;
+          let convex = true;
+          for (let k = 0; k < n; k++) {
+            const ia = k * 2, ib = ((k + 1) % n) * 2, ic = ((k + 2) % n) * 2;
+            const cr = (_polyPts[ib] - _polyPts[ia]) * (_polyPts[ic + 1] - _polyPts[ib + 1]) - (_polyPts[ib + 1] - _polyPts[ia + 1]) * (_polyPts[ic] - _polyPts[ib]);
+            if (cr !== 0) {
+              if (sign === 0) sign = cr > 0 ? 1 : -1;
+              else if ((cr > 0 ? 1 : -1) !== sign) { convex = false; break; }
+            }
+          }
+          if (convex) {
+            const x0 = _polyPts[0], y0 = _polyPts[1];
+            for (let k = 1; k < n - 1; k++) {
+              pushTri(x0, y0, _polyPts[k * 2], _polyPts[k * 2 + 1], _polyPts[(k + 1) * 2], _polyPts[(k + 1) * 2 + 1], colU32);
+            }
+            _polyPts.length = 0;
+            return;
+          }
           let area2 = 0;
           for (let k = 0; k < n; k++) {
             const j = (k + 1) % n;
@@ -1941,7 +1974,7 @@
       },
 
       fill() {
-        if (pathKind === 0) return;
+        if (pathKind === 0 || globalAlpha <= 0) return;
         if (pathKind === 1 && !needsFallback(fillIsComplex)) {
           pushSdf(arcX, arcY, arcR, 0, m0, m1, m2, m3, tx, ty, 0, 0, arcStart, arcSweep, applyAlpha(fillU32, globalAlpha), 0);
           return;
@@ -2006,7 +2039,7 @@
       },
 
       stroke() {
-        if (pathKind === 0) return;
+        if (pathKind === 0 || globalAlpha <= 0) return;
         if (pathKind === 1 && !needsFallback(strokeIsComplex)) {
           pushSdf(arcX, arcY, arcR, lineWidth, m0, m1, m2, m3, tx, ty, 1, 0, arcStart, arcSweep, applyAlpha(strokeU32, globalAlpha), 0);
           return;
@@ -2087,7 +2120,7 @@
       },
 
       drawImage(src, a, b, c, d, e, f, g, h) {
-        if (!src) return;
+        if (!src || globalAlpha <= 0) return;
         const entry = getSourceTexture(src);
         if (!entry) return;
 
@@ -2111,6 +2144,7 @@
       },
 
       fillText(text, x, y) {
+        if (globalAlpha <= 0) return;
         const str = String(text);
         if (!str) return;
         if (needsFallback(fillIsComplex)) {
@@ -2125,6 +2159,7 @@
       },
 
       strokeText(text, x, y) {
+        if (globalAlpha <= 0) return;
         const str = String(text);
         if (!str) return;
         if (needsFallback(strokeIsComplex)) {
