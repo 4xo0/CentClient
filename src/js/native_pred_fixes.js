@@ -86,6 +86,12 @@
     }
 
     const origRender = o.renderCanvas;
+    const origRaf = window.requestAnimationFrame.bind(window);
+    let suppressRaf = false;
+    window.requestAnimationFrame = function (cb) {
+      if (suppressRaf && cb === bound) return 0;
+      return origRaf(cb);
+    };
     let bound;
     let lastLoading = false;
     let lastFrameMs = 0;
@@ -94,6 +100,15 @@
       const ch = new MessageChannel();
       ch.port1.onmessage = () => bound();
       yieldPort = ch.port2;
+    }
+    function scheduleCapped(rem) {
+      if (rem >= 1.8) {
+        setTimeout(bound, Math.floor(rem - 0.8));
+      } else if (yieldPort) {
+        yieldPort.postMessage(null);
+      } else {
+        setTimeout(bound, 0);
+      }
     }
     const wrapped = function () {
       if (!rendererRef && this.renderer) {
@@ -115,16 +130,22 @@
         const target = lastFrameMs + interval;
         const rem = target - now;
         if (rem > 0.35) {
-          if (rem >= 1.8) {
-            setTimeout(bound, Math.floor(rem - 0.8));
-          } else if (yieldPort) {
-            yieldPort.postMessage(null);
-          } else {
-            setTimeout(bound, 0);
-          }
+          scheduleCapped(rem);
           return;
         }
         lastFrameMs = now - lastFrameMs > interval * 2 ? now : target;
+        if (!this.gameState || (!this.gameState.disconnected && !this.gameState.initial)) {
+          this.lastRenderedPacket = -1;
+        }
+        suppressRaf = true;
+        try {
+          origRender.call(this);
+        } finally {
+          suppressRaf = false;
+        }
+        const nextRem = (lastFrameMs + interval) - performance.now();
+        scheduleCapped(nextRem > 0 ? nextRem : 0);
+        return;
       }
       if (!this.gameState || (!this.gameState.disconnected && !this.gameState.initial)) {
         this.lastRenderedPacket = -1;

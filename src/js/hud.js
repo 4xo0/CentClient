@@ -170,7 +170,7 @@
       opt.textContent = txt;
       capSel.appendChild(opt);
     }
-    capSel.value = String(cfg.fps_cap ?? 1000);
+    capSel.value = String(cfg.fps_cap ?? 0);
     capSel.onchange = () => {
       cfg.fps_cap = Number(capSel.value) || 0;
       saveConfig();

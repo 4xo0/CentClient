@@ -20,7 +20,7 @@ impl Default for CentConfig {
         Self {
             angle_backend: "d3d11".to_string(),
             uncapped_fps: true,
-            fps_cap: 1000,
+            fps_cap: 0,
             raw_mouse_events: true,
             disable_throttling: true,
             webgl2_shim: true,
