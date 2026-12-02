@@ -145,7 +145,11 @@ mod imp {
         ),
         (
             "getExtrapolateLeadTicks(e,t){const r=this.getLeadElapsedMs();return this.isEnabled()?Math.min((e+r)/t,Qb):Math.min(1,r/t)}",
+            "getExtrapolateLeadTicks(e,t){const r=Math.min(this.getLeadElapsedMs(),2*t);return this.isEnabled()?Math.min((Math.max(0,e-t)+r)/t,20):Math.min(1,r/t)}",
+        ),
+        (
             "getExtrapolateLeadTicks(e,t){const r=this.getLeadElapsedMs();return this.isEnabled()?Math.min((Math.max(0,e-t)+r)/t,Qb):Math.min(1,r/t)}",
+            "getExtrapolateLeadTicks(e,t){const r=Math.min(this.getLeadElapsedMs(),2*t);return this.isEnabled()?Math.min((Math.max(0,e-t)+r)/t,20):Math.min(1,r/t)}",
         ),
         (
             "function fy(e,t,r,i,a,n,o){const l=a-(Math.min(r/i,n)-1)*i,s=[];let f=0,d=t??[],h=o||null;for(let t=0;t<e.length;t++){const r=e[t];if(!r.heldKeys)continue;const a=(r.time-l)/i;if(!Number.isFinite(a))continue;const n=Math.round(a),o=Math.abs(n-a)<1e-6?n:a;void 0!==r.mouseDown&&(h=r.mouseDown?{x:r.mouseDown.x,y:r.mouseDown.y}:null),o<=f?d=r.heldKeys:(s.push({ticks:o-f,heldKeys:d,mouse:h}),f=o,d=r.heldKeys)}return f<n&&s.push({ticks:n-f,heldKeys:d,mouse:h}),s}",
@@ -157,11 +161,19 @@ mod imp {
         ),
         (
             "if(i.size){const t=this.mouseActionDown.get(e.button)||new Set;for(const e of i)t.add(e);this.mouseActionDown.set(e.button,t)}}onMouseUp(e){",
+            "if(i.size){const t=this.mouseActionDown.get(e.button)||new Set;for(const e of i)t.add(e);this.mouseActionDown.set(e.button,t);if(i.has(Fh.ENABLE_MOUSE_KEY)){this._ccMouseTogglePending=!0;if(this.gameState&&!this.gameState.initial&&!this.gameState.disconnected&&window.__CC_CAMERA){window.__CC_CLEAR_PHASE?.(),this.update(this.gameState,window.__CC_CAMERA),this.gameState.processInputs()}}}}onMouseUp(e){",
+        ),
+        (
             "if(i.size){const t=this.mouseActionDown.get(e.button)||new Set;for(const e of i)t.add(e);this.mouseActionDown.set(e.button,t);if(i.has(Fh.ENABLE_MOUSE_KEY)){this._ccMouseTogglePending=!0;if(this.gameState&&!this.gameState.initial&&!this.gameState.disconnected&&window.__CC_CAMERA){this.update(this.gameState,window.__CC_CAMERA),this.gameState.processInputs()}}}}onMouseUp(e){",
+            "if(i.size){const t=this.mouseActionDown.get(e.button)||new Set;for(const e of i)t.add(e);this.mouseActionDown.set(e.button,t);if(i.has(Fh.ENABLE_MOUSE_KEY)){this._ccMouseTogglePending=!0;if(this.gameState&&!this.gameState.initial&&!this.gameState.disconnected&&window.__CC_CAMERA){window.__CC_CLEAR_PHASE?.(),this.update(this.gameState,window.__CC_CAMERA),this.gameState.processInputs()}}}}onMouseUp(e){",
         ),
         (
             "const t=this.mouseActionDown.get(e.button);if(t){this.mouseActionDown.delete(e.button);for(const e of t){this.isKeyTypeHeld(e)||this.gameState.keys.keyUp(e)}}}",
+            "const t=this.mouseActionDown.get(e.button);if(t){this.mouseActionDown.delete(e.button);for(const e of t){this.isKeyTypeHeld(e)||this.gameState.keys.keyUp(e)}if(t.has(Fh.ENABLE_MOUSE_KEY)&&!pb.get().toggleMouseMovement&&this.gameState&&!this.gameState.initial&&!this.gameState.disconnected&&window.__CC_CAMERA){window.__CC_CLEAR_PHASE?.(),this.update(this.gameState,window.__CC_CAMERA),this.gameState.processInputs()}}}",
+        ),
+        (
             "const t=this.mouseActionDown.get(e.button);if(t){this.mouseActionDown.delete(e.button);for(const e of t){this.isKeyTypeHeld(e)||this.gameState.keys.keyUp(e)}if(t.has(Fh.ENABLE_MOUSE_KEY)&&!pb.get().toggleMouseMovement&&this.gameState&&!this.gameState.initial&&!this.gameState.disconnected&&window.__CC_CAMERA){this.update(this.gameState,window.__CC_CAMERA),this.gameState.processInputs()}}}",
+            "const t=this.mouseActionDown.get(e.button);if(t){this.mouseActionDown.delete(e.button);for(const e of t){this.isKeyTypeHeld(e)||this.gameState.keys.keyUp(e)}if(t.has(Fh.ENABLE_MOUSE_KEY)&&!pb.get().toggleMouseMovement&&this.gameState&&!this.gameState.initial&&!this.gameState.disconnected&&window.__CC_CAMERA){window.__CC_CLEAR_PHASE?.(),this.update(this.gameState,window.__CC_CAMERA),this.gameState.processInputs()}}}",
         ),
         (
             "const o=this.isKeyTypeHeld(Fh.ENABLE_MOUSE_KEY),l=o&&!this.enableMouseWasHeld;",
@@ -209,7 +221,15 @@ mod imp {
         ),
         (
             "nu.update(this.gameState,this.renderer.camera),a=window.performance.now(),this.gameState.processInputs(),Zb.markFrame()",
+            "nu.update(this.gameState,this.renderer.camera),a=window.performance.now(),clearTimeout(this._ccPhaseTimer),this._ccPhaseTimer=0,window.__CC_CLEAR_PHASE=()=>{clearTimeout(this._ccPhaseTimer),this._ccPhaseTimer=0},(()=>{const g=this.gameState,r=this.renderer.camera,p=g.serverTickRate>0?1e3/g.serverTickRate:33.33,pg=vg.getPing()||0,d=pg>0?(p-(pg+4)%p)%p:0,urgent=g.keys.difference(g.previousKeys).length>0||g.chatMessages.length>0||null!==g.settingsInput||null!==g.modToolsAction||null!==g.modToolsRequest||g.blockedUsernames.length>0||g.unblockedUsernames.length>0||null===g.mouseDown;if(!urgent&&d>=3&&d<p-6){this._ccPhaseTimer=setTimeout(()=>{this._ccPhaseTimer=0;if(g.disconnected||g.initial)return;nu.updateMouseDirection(g,r),window.__CC_IN_PAYLOAD=!0,g.processInputs(),window.__CC_IN_PAYLOAD=!1},Math.round(d))}else{window.__CC_IN_PAYLOAD=!0,g.processInputs(),window.__CC_IN_PAYLOAD=!1}})(),Zb.markFrame()",
+        ),
+        (
             "nu.update(this.gameState,this.renderer.camera),a=window.performance.now(),clearTimeout(this._ccPhaseTimer),this._ccPhaseTimer=0,(()=>{const g=this.gameState,r=this.renderer.camera,p=g.serverTickRate>0?1e3/g.serverTickRate:33.33,pg=vg.getPing()||0,d=pg>0?(p-(pg+4)%p)%p:0,urgent=g.keys.difference(g.previousKeys).length>0||g.chatMessages.length>0||null!==g.settingsInput||null!==g.modToolsAction||null!==g.modToolsRequest||g.blockedUsernames.length>0||g.unblockedUsernames.length>0||null===g.mouseDown;if(!urgent&&d>=3&&d<p-6){this._ccPhaseTimer=setTimeout(()=>{this._ccPhaseTimer=0;if(g.disconnected||g.initial)return;nu.updateMouseDirection(g,r),window.__CC_IN_PAYLOAD=!0,g.processInputs(),window.__CC_IN_PAYLOAD=!1},Math.round(d))}else{window.__CC_IN_PAYLOAD=!0,g.processInputs(),window.__CC_IN_PAYLOAD=!1}})(),Zb.markFrame()",
+            "nu.update(this.gameState,this.renderer.camera),a=window.performance.now(),clearTimeout(this._ccPhaseTimer),this._ccPhaseTimer=0,window.__CC_CLEAR_PHASE=()=>{clearTimeout(this._ccPhaseTimer),this._ccPhaseTimer=0},(()=>{const g=this.gameState,r=this.renderer.camera,p=g.serverTickRate>0?1e3/g.serverTickRate:33.33,pg=vg.getPing()||0,d=pg>0?(p-(pg+4)%p)%p:0,urgent=g.keys.difference(g.previousKeys).length>0||g.chatMessages.length>0||null!==g.settingsInput||null!==g.modToolsAction||null!==g.modToolsRequest||g.blockedUsernames.length>0||g.unblockedUsernames.length>0||null===g.mouseDown;if(!urgent&&d>=3&&d<p-6){this._ccPhaseTimer=setTimeout(()=>{this._ccPhaseTimer=0;if(g.disconnected||g.initial)return;nu.updateMouseDirection(g,r),window.__CC_IN_PAYLOAD=!0,g.processInputs(),window.__CC_IN_PAYLOAD=!1},Math.round(d))}else{window.__CC_IN_PAYLOAD=!0,g.processInputs(),window.__CC_IN_PAYLOAD=!1}})(),Zb.markFrame()",
+        ),
+        (
+            "render(e,t){this.canvas.width===this.mainCanvas.width+2&&this.canvas.height===this.mainCanvas.height+2||(this.canvas.width=this.mainCanvas.width+2,this.canvas.height=this.mainCanvas.height+2),this.context.clearRect(0,0,this.canvas.width,this.canvas.height);for(const e of this.zones.list())this.drawZone(this.context,e,t);const r=t.x-Math.floor(t.x),i=t.y-Math.floor(t.y);e.drawImage(this.canvas,r,i)}",
+            "render(e,t){const w=this.mainCanvas.width+2,h=this.mainCanvas.height+2,fx=Math.floor(t.x),fy=Math.floor(t.y),sc=t.getScale?t.getScale():t.scale,dk=wu(),zl=this.zones.list(),zn=zl.length;let dirty=this.canvas.width!==w||this.canvas.height!==h;if(dirty)this.canvas.width=w,this.canvas.height=h;if(dirty||this._ccFx!==fx||this._ccFy!==fy||this._ccSc!==sc||this._ccTm!==this.tileMode||this._ccDk!==dk||this._ccZn!==zn||this._ccZ0!==zl[0]){this._ccFx=fx,this._ccFy=fy,this._ccSc=sc,this._ccTm=this.tileMode,this._ccDk=dk,this._ccZn=zn,this._ccZ0=zl[0],this.context.clearRect(0,0,w,h);for(let k=0;k<zn;k++)this.drawZone(this.context,zl[k],t)}e.drawImage(this.canvas,t.x-fx,t.y-fy)}",
         ),
         (
             "onMouseMove(e){const t=this.canvas.getBoundingClientRect();let r={};r.x=window.innerWidth/this.canvas.width,r.y=window.innerHeight/this.canvas.height,r=r.x<r.y?r.x:r.y;",

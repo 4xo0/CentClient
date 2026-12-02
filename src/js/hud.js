@@ -183,7 +183,7 @@
     angRow.textContent = "ANGLE";
     const angSel = document.createElement("select");
     angSel.className = "settings-select";
-    for (const v of ["d3d11", "d3d11on12", "vulkan", "gl"]) {
+    for (const v of ["d3d11", "d3d11on12", "vulkan"]) {
       const opt = document.createElement("option");
       opt.value = v;
       opt.textContent = v;

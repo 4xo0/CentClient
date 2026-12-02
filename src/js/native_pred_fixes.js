@@ -45,6 +45,7 @@
       if (!canFlush(s)) return;
       if (s.keys && s.previousKeys && typeof s.keys.difference === "function") {
         if (s.keys.difference(s.previousKeys).length > 0) {
+          window.__CC_CLEAR_PHASE?.();
           try { s.processInputs(); } catch (_) {}
         }
       }
@@ -213,7 +214,7 @@
         const vel = Math.hypot(vx || 0, vy || 0);
         const speed = Math.max(vel, Number.isFinite(minSpeed) ? minSpeed : 0, 1);
 
-        if (Number.isFinite(this.__ccPrevTx) && Number.isFinite(this.__ccPrevTy)) {
+        if (!this.__ccIsLocal && Number.isFinite(this.__ccPrevTx) && Number.isFinite(this.__ccPrevTy)) {
           if (Math.hypot(tx - this.__ccPrevTx, ty - this.__ccPrevTy) > Math.max(speed * 3.5, 32)) {
             this.dispX = tx;
             this.dispY = ty;
