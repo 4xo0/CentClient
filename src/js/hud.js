@@ -52,7 +52,7 @@
     const p = window.__CENT_PROF;
     const lines = [
       `=== CentClient Diagnostics (${new Date().toISOString()}) ===`,
-      `config: angle=${cfg.angle_backend} uncapped=${cfg.uncapped_fps} fps_cap=${cfg.fps_cap} webgl2=${cfg.webgl2_shim} pred_fixes=${cfg.pred_fixes} raw_mouse=${cfg.raw_mouse_events} no_throttle=${cfg.disable_throttling} fullscreen=${cfg.fullscreen}`,
+      `config: angle=${cfg.angle_backend} uncapped=${cfg.uncapped_fps} fps_cap=${cfg.fps_cap} webgl2=${cfg.webgl2_shim} pred_fixes=${cfg.pred_fixes} feel=${cfg.input_feel || "raw"} raw_mouse=${cfg.raw_mouse_events} no_throttle=${cfg.disable_throttling} fullscreen=${cfg.fullscreen}`,
       `renderer: active=${Boolean(g.active)} fps=${g.active ? g.fps : rafFps} canvas=${g.canvasW || 0}x${g.canvasH || 0} win=${window.innerWidth}x${window.innerHeight} screen=${screen.width}x${screen.height} dpr=${window.devicePixelRatio}`,
       `gpu: ${g.glRenderer || "n/a"} | vendor=${g.glVendor || "n/a"} | ${g.glVersion || "n/a"}`,
       `hw: cores=${navigator.hardwareConcurrency || "?"} mem=${navigator.deviceMemory || "?"}GB ua=${navigator.userAgent}`,
@@ -70,6 +70,9 @@
           ? `${formatBucket("prof worst-mouse ", p.worstWin, true)} mm=${p.worstWin.mmHz}Hz pm=${p.worstWin.pmHz}Hz dm=${p.worstWin.dmHz || 0}Hz`
           : "prof worst-mouse : n=0"
       );
+    }
+    if (window.__CENT_DIAG && typeof window.__CENT_DIAG.format === "function") {
+      lines.push(window.__CENT_DIAG.format());
     }
     lines.push(`errors (${errLog.length}):${errLog.length ? "\n  " + errLog.join("\n  ") : " none"}`);
     return lines.join("\n");

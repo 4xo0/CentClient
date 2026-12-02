@@ -28,6 +28,73 @@
   let gameState = null;
   let rendererRef = null;
 
+  const FR_N = 16;
+  const diag = {
+    frIdx: 0,
+    frCnt: 0,
+    frT: new Float64Array(FR_N),
+    frDt: new Float64Array(FR_N),
+    frRen: new Float64Array(FR_N),
+    frPrep: new Float64Array(FR_N),
+    frArea: new Float64Array(FR_N),
+    frEnt: new Float64Array(FR_N),
+    frHud: new Float64Array(FR_N),
+    frPkt: new Float64Array(FR_N),
+    frPx: new Float64Array(FR_N),
+    frPy: new Float64Array(FR_N),
+    frSx: new Float64Array(FR_N),
+    frSy: new Float64Array(FR_N),
+    lastFrMs: 0,
+    lastPkt: -1,
+    lastPktMs: 0,
+    lastPredX: NaN,
+    lastPredY: NaN,
+    onPktFrame: false,
+    pktCount: 0,
+    pktDtSum: 0,
+    pktDtMax: 0,
+    snaps8: 0,
+    snaps20: 0,
+    maxJumpPx: 0,
+    spikeCount: 0,
+    maxDtMs: 0,
+    maxRenMs: 0,
+    pkts: [],
+    snaps: [],
+    spikes: [],
+  };
+
+  function pushRing(arr, line, max) {
+    arr.push(line);
+    if (arr.length > max) arr.shift();
+  }
+
+  window.__CENT_DIAG = {
+    format() {
+      const avgPkt = diag.pktCount > 0 ? (diag.pktDtSum / diag.pktCount).toFixed(2) : "0";
+      const lines = [
+        `=== Prediction Log ===`,
+        `summary: feel=${cfg.input_feel || "raw"} pkts=${diag.pktCount} pktDtAvg=${avgPkt}ms pktDtMax=${diag.pktDtMax.toFixed(1)}ms snaps(>8px)=${diag.snaps8} snaps(>20px)=${diag.snaps20} maxJump=${diag.maxJumpPx.toFixed(1)}px`,
+        `pred snaps (${diag.snaps.length}):${diag.snaps.length ? "\n  " + diag.snaps.join("\n  ") : " none"}`,
+        `recent packets (${diag.pkts.length}):${diag.pkts.length ? "\n  " + diag.pkts.join("\n  ") : " none"}`,
+        `=== Render Log ===`,
+        `summary: spikes(>4ms dt or >2.5ms ren)=${diag.spikeCount} maxDt=${diag.maxDtMs.toFixed(2)}ms maxRen=${diag.maxRenMs.toFixed(2)}ms`,
+        `render spikes (${diag.spikes.length}):${diag.spikes.length ? "\n  " + diag.spikes.join("\n  ") : " none"}`,
+      ];
+      const fLines = [];
+      const n = Math.min(diag.frCnt, FR_N);
+      const start = (diag.frIdx - n + FR_N) % FR_N;
+      for (let i = 0; i < n; i++) {
+        const k = (start + i) % FR_N;
+        fLines.push(
+          `t=${diag.frT[k].toFixed(1)} pkt=${diag.frPkt[k]} dt=${diag.frDt[k].toFixed(2)}ms ren=${diag.frRen[k].toFixed(2)}ms [p=${diag.frPrep[k].toFixed(2)} a=${diag.frArea[k].toFixed(2)} e=${diag.frEnt[k].toFixed(2)} h=${diag.frHud[k].toFixed(2)}] pred=(${diag.frPx[k].toFixed(1)},${diag.frPy[k].toFixed(1)}) srv=(${diag.frSx[k].toFixed(1)},${diag.frSy[k].toFixed(1)})`
+        );
+      }
+      lines.push(`last ${n} frames:${fLines.length ? "\n  " + fLines.join("\n  ") : " none"}`);
+      return lines.join("\n");
+    },
+  };
+
   watch("xpBar", (o) => typeof o.processInputs === "function", (o) => {
     gameState = o;
   });
@@ -100,44 +167,115 @@
       return cachedOut;
     };
     const p = window.__CENT_PROF;
-    if (p) {
-      if (typeof r.prepareCanvas === "function") {
-        const origPrep = r.prepareCanvas;
-        r.prepareCanvas = function (s) {
-          const t0 = performance.now();
-          const res = origPrep.call(this, s);
-          p.prepMs = performance.now() - t0;
+    let curPrep = 0, curArea = 0, curEnt = 0, curHud = 0, frStart = 0;
+    if (typeof r.prepareCanvas === "function") {
+      const origPrep = r.prepareCanvas;
+      r.prepareCanvas = function (s) {
+        const t0 = performance.now();
+        frStart = t0;
+        const pkt = s ? s.packetNumber : -1;
+        diag.onPktFrame = pkt !== diag.lastPkt && pkt > 0;
+        const res = origPrep.call(this, s);
+        const dtPrep = performance.now() - t0;
+        curPrep = dtPrep;
+        if (p) {
+          p.prepMs = dtPrep;
           p.mouseDown = Boolean(s && s.mouseDown);
-          return res;
-        };
-      }
-      if (typeof r.renderArea === "function") {
-        const origArea = r.renderArea;
-        r.renderArea = function (s) {
-          const t0 = performance.now();
-          const res = origArea.call(this, s);
-          p.areaMs = performance.now() - t0;
-          return res;
-        };
-      }
-      if (typeof r.renderSortedEntities === "function") {
-        const origEnt = r.renderSortedEntities;
-        r.renderSortedEntities = function (s) {
-          const t0 = performance.now();
-          const res = origEnt.call(this, s);
-          p.entMs = performance.now() - t0;
-          return res;
-        };
-      }
-      if (typeof r.renderHUD === "function") {
-        const origHud = r.renderHUD;
-        r.renderHUD = function (s) {
-          const t0 = performance.now();
-          const res = origHud.call(this, s);
-          p.hudMs = performance.now() - t0;
-          return res;
-        };
-      }
+        }
+        if (s && s.self && s.self.entity && s.latestServerSelfEntity) {
+          const se = s.self.entity;
+          const srv = s.latestServerSelfEntity;
+          const px = se.predictedX !== undefined ? se.predictedX : se.x;
+          const py = se.predictedY !== undefined ? se.predictedY : se.y;
+          if (diag.onPktFrame) {
+            const pktDt = diag.lastPktMs > 0 ? t0 - diag.lastPktMs : 0;
+            if (pktDt > 0 && pktDt < 500) {
+              diag.pktCount++;
+              diag.pktDtSum += pktDt;
+              if (pktDt > diag.pktDtMax) diag.pktDtMax = pktDt;
+            }
+            const err = Number.isFinite(px) && Number.isFinite(srv.x) ? Math.hypot(px - srv.x, py - srv.y) : 0;
+            const jump = Number.isFinite(diag.lastPredX) && Number.isFinite(px) ? Math.hypot(px - diag.lastPredX, py - diag.lastPredY) : 0;
+            const net = window.__CC_NET ? window.__CC_NET() : null;
+            const md = s.mouseDown ? `(${s.mouseDown.x},${s.mouseDown.y})` : "null";
+            const live = s._ccLiveMouse ? s._ccLiveMouse.length : 0;
+            pushRing(
+              diag.pkts,
+              `t=${t0.toFixed(1)} pkt=${pkt} dt=${pktDt.toFixed(1)}ms err=${err.toFixed(1)}px jump=${jump.toFixed(1)}px pred=(${(px || 0).toFixed(1)},${(py || 0).toFixed(1)}) srv=(${(srv.x || 0).toFixed(1)},${(srv.y || 0).toFixed(1)}) ping=${net ? Math.round(net.ping) : 0} rtt=${net ? Math.round(net.rtt || 0) : 0} jit=${net ? (net.jitter || 0).toFixed(1) : 0} lead=${net ? (net.lead || 0).toFixed(2) : 0}t elap=${net ? (net.elap || 0).toFixed(1) : 0}ms cmd=${net ? (net.cmdLen || 0) : 0} live=${live} md=${md}`,
+              20
+            );
+            diag.lastPkt = pkt;
+            diag.lastPktMs = t0;
+          }
+          diag.lastPredX = px;
+          diag.lastPredY = py;
+        }
+        return res;
+      };
+    }
+    if (typeof r.renderArea === "function") {
+      const origArea = r.renderArea;
+      r.renderArea = function (s) {
+        const t0 = performance.now();
+        const res = origArea.call(this, s);
+        curArea = performance.now() - t0;
+        if (p) p.areaMs = curArea;
+        return res;
+      };
+    }
+    if (typeof r.renderSortedEntities === "function") {
+      const origEnt = r.renderSortedEntities;
+      r.renderSortedEntities = function (s) {
+        const t0 = performance.now();
+        const res = origEnt.call(this, s);
+        curEnt = performance.now() - t0;
+        if (p) p.entMs = curEnt;
+        return res;
+      };
+    }
+    if (typeof r.renderHUD === "function") {
+      const origHud = r.renderHUD;
+      r.renderHUD = function (s) {
+        const t0 = performance.now();
+        const res = origHud.call(this, s);
+        const t1 = performance.now();
+        curHud = t1 - t0;
+        if (p) p.hudMs = curHud;
+        const frDt = diag.lastFrMs > 0 ? t1 - diag.lastFrMs : 0;
+        const renMs = frStart > 0 ? t1 - frStart : curPrep + curArea + curEnt + curHud;
+        diag.lastFrMs = t1;
+        const idx = diag.frIdx;
+        diag.frT[idx] = t1;
+        diag.frDt[idx] = frDt;
+        diag.frRen[idx] = renMs;
+        diag.frPrep[idx] = curPrep;
+        diag.frArea[idx] = curArea;
+        diag.frEnt[idx] = curEnt;
+        diag.frHud[idx] = curHud;
+        diag.frPkt[idx] = s ? s.packetNumber : -1;
+        const se = s && s.self && s.self.entity;
+        const srv = s && s.latestServerSelfEntity;
+        diag.frPx[idx] = se ? (se.predictedX !== undefined ? se.predictedX : se.x) : 0;
+        diag.frPy[idx] = se ? (se.predictedY !== undefined ? se.predictedY : se.y) : 0;
+        diag.frSx[idx] = srv ? srv.x : 0;
+        diag.frSy[idx] = srv ? srv.y : 0;
+        diag.frIdx = (idx + 1) % FR_N;
+        diag.frCnt++;
+        if (frDt > 0 && frDt < 500) {
+          if (frDt > diag.maxDtMs) diag.maxDtMs = frDt;
+          if (renMs > diag.maxRenMs) diag.maxRenMs = renMs;
+          if (frDt > 4.0 || renMs > 2.5) {
+            diag.spikeCount++;
+            const g = window.__CENT_GL_STATS;
+            pushRing(
+              diag.spikes,
+              `t=${t1.toFixed(1)} pkt=${s ? s.packetNumber : -1} dt=${frDt.toFixed(2)}ms ren=${renMs.toFixed(2)}ms [p=${curPrep.toFixed(2)} a=${curArea.toFixed(2)} e=${curEnt.toFixed(2)} h=${curHud.toFixed(2)} f=${p ? (p.flushMs || 0).toFixed(2) : 0}] dc=${g ? g.drawCalls : 0} sdf=${g ? g.sdfInstances : 0} tri=${g ? g.polyTris : 0} fb=${g ? g.fallbackDraws : 0}`,
+              20
+            );
+          }
+        }
+        return res;
+      };
     }
   }
 
@@ -273,6 +411,27 @@
 
       if (this.__ccIsLocal) {
         const feel = cfg.input_feel || "raw";
+        if (Number.isFinite(tx) && Number.isFinite(ty)) {
+          if (Number.isFinite(this.__ccPrevTx) && Number.isFinite(this.__ccPrevTy)) {
+            const jDist = Math.hypot(tx - this.__ccPrevTx, ty - this.__ccPrevTy);
+            const dtMs = Number.isFinite(frameDt) && frameDt > 0 ? Math.min(frameDt, 50) : 16.6667;
+            const expDist = Math.hypot(vx || 0, vy || 0) * (dtMs / 33.333) + 2;
+            if (jDist > Math.max(expDist * 2.5, 8)) {
+              diag.snaps8++;
+              if (jDist > 20) diag.snaps20++;
+              if (jDist > diag.maxJumpPx) diag.maxJumpPx = jDist;
+              const net = window.__CC_NET ? window.__CC_NET() : null;
+              const live = gameState && gameState._ccLiveMouse ? gameState._ccLiveMouse.length : 0;
+              pushRing(
+                diag.snaps,
+                `t=${performance.now().toFixed(1)} pkt=${gameState ? gameState.packetNumber : -1} onPkt=${diag.onPktFrame ? 1 : 0} feel=${feel} dt=${dtMs.toFixed(2)}ms jump=${jDist.toFixed(1)}px (${this.__ccPrevTx.toFixed(1)},${this.__ccPrevTy.toFixed(1)})->(${tx.toFixed(1)},${ty.toFixed(1)}) v=(${(vx || 0).toFixed(1)},${(vy || 0).toFixed(1)}) lead=${net ? (net.lead || 0).toFixed(2) : 0}t elap=${net ? (net.elap || 0).toFixed(1) : 0}ms cmd=${net ? (net.cmdLen || 0) : 0} live=${live}`,
+                20
+              );
+            }
+          }
+          this.__ccPrevTx = tx;
+          this.__ccPrevTy = ty;
+        }
         if (feel === "raw") {
           if (Number.isFinite(tx) && Number.isFinite(ty)) {
             this.dispX = tx;
