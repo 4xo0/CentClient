@@ -502,11 +502,15 @@ mod imp {
     }
 
     pub fn install(webview: &wry::WebView) {
-        let _ = std::fs::create_dir_all(cache_dir());
         let controller = webview.controller();
         let Ok(core): windows::core::Result<ICoreWebView2> = (unsafe { controller.CoreWebView2() }) else {
             return;
         };
+        install_core(&core);
+    }
+
+    pub fn install_core(core: &ICoreWebView2) {
+        let _ = std::fs::create_dir_all(cache_dir());
         let Ok(core2) = core.cast::<ICoreWebView2_2>() else {
             return;
         };
@@ -643,4 +647,9 @@ pub fn preload() {
 pub fn install(webview: &wry::WebView) {
     #[cfg(target_os = "windows")]
     imp::install(webview);
+}
+
+#[cfg(target_os = "windows")]
+pub fn install_core(core: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2) {
+    imp::install_core(core);
 }

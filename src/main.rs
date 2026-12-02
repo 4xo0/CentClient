@@ -2,6 +2,8 @@
 
 mod cache;
 mod config;
+#[cfg(target_os = "windows")]
+mod webview_comp;
 
 use clap::Parser;
 use config::CentConfig;
@@ -196,55 +198,105 @@ fn main() -> anyhow::Result<()> {
 
     let user_data = CentConfig::app_data_dir().join("UserData");
     std::fs::create_dir_all(&user_data)?;
-    let mut web_context = wry::WebContext::new(Some(user_data));
 
     let init_script = build_init_script(&cfg, &args);
+    let devtools = cfg!(debug_assertions) || args.devtools;
 
-    let mut builder = WebViewBuilder::with_web_context(&mut web_context)
-        .with_background_color((0x22, 0x22, 0x22, 255))
-        .with_devtools(cfg!(debug_assertions) || args.devtools)
-        .with_initialization_script(&init_script)
-        .with_ipc_handler(move |req: wry::http::Request<String>| {
-            let Ok(val) = serde_json::from_str::<serde_json::Value>(req.body()) else {
-                return;
-            };
-            match val.get("action").and_then(|v| v.as_str()) {
-                Some("save_config") => {
-                    if let Some(cfg_val) = val.get("config")
-                        && let Ok(new_cfg) = serde_json::from_value::<CentConfig>(cfg_val.clone())
-                    {
-                        let _ = new_cfg.save();
-                    }
+    fn handle_ipc(body: &str, proxy: &tao::event_loop::EventLoopProxy<CentEvent>) {
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(body) else {
+            return;
+        };
+        match val.get("action").and_then(|v| v.as_str()) {
+            Some("save_config") => {
+                if let Some(cfg_val) = val.get("config")
+                    && let Ok(new_cfg) = serde_json::from_value::<CentConfig>(cfg_val.clone())
+                {
+                    let _ = new_cfg.save();
                 }
-                Some("set_fullscreen") => {
-                    let fs = val.get("value").and_then(|v| v.as_bool()).unwrap_or(false);
-                    let _ = proxy.send_event(CentEvent::SetFullscreen(fs));
-                }
-                Some("save_log") => {
-                    if let Some(text) = val.get("text").and_then(|v| v.as_str()) {
-                        let dir = CentConfig::app_data_dir();
-                        let _ = std::fs::create_dir_all(&dir);
-                        let _ = std::fs::write(dir.join("centclient.log"), text);
-                    }
-                }
-                _ => {}
             }
-        });
-
-    #[cfg(target_os = "windows")]
-    {
-        use wry::WebViewBuilderExtWindows;
-        builder = builder.with_additional_browser_args(&build_browser_args(&cfg));
+            Some("set_fullscreen") => {
+                let fs = val.get("value").and_then(|v| v.as_bool()).unwrap_or(false);
+                let _ = proxy.send_event(CentEvent::SetFullscreen(fs));
+            }
+            Some("save_log") => {
+                if let Some(text) = val.get("text").and_then(|v| v.as_str()) {
+                    let dir = CentConfig::app_data_dir();
+                    let _ = std::fs::create_dir_all(&dir);
+                    let _ = std::fs::write(dir.join("centclient.log"), text);
+                }
+            }
+            _ => {}
+        }
     }
 
-    let webview = builder.build(&window)?;
-    cache::install(&webview);
-    webview.load_url(&args.url)?;
+    enum ActiveWebView {
+        #[cfg(target_os = "windows")]
+        Comp(webview_comp::CompWebView),
+        #[allow(dead_code)]
+        Wry(wry::WebView),
+    }
+
+    let mut _web_context: Option<wry::WebContext> = None;
+    let active_webview: ActiveWebView = {
+        #[cfg(target_os = "windows")]
+        let comp_res = {
+            use tao::platform::windows::WindowExtWindows;
+            let browser_args = build_browser_args(&cfg);
+            let proxy_c = proxy.clone();
+            webview_comp::CompWebView::new(
+                window.hwnd(),
+                &user_data,
+                &browser_args,
+                &init_script,
+                devtools,
+                move |body| handle_ipc(&body, &proxy_c),
+            )
+        };
+        #[cfg(target_os = "windows")]
+        if let Ok(cw) = comp_res {
+            cache::install_core(cw.core());
+            cw.navigate(&args.url)?;
+            ActiveWebView::Comp(cw)
+        } else {
+            let ctx = _web_context.insert(wry::WebContext::new(Some(user_data)));
+            let proxy_w = proxy.clone();
+            use wry::WebViewBuilderExtWindows;
+            let webview = WebViewBuilder::with_web_context(ctx)
+                .with_background_color((0x22, 0x22, 0x22, 255))
+                .with_devtools(devtools)
+                .with_initialization_script(&init_script)
+                .with_ipc_handler(move |req: wry::http::Request<String>| {
+                    handle_ipc(req.body(), &proxy_w);
+                })
+                .with_additional_browser_args(&build_browser_args(&cfg))
+                .build(&window)?;
+            cache::install(&webview);
+            webview.load_url(&args.url)?;
+            ActiveWebView::Wry(webview)
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let ctx = _web_context.insert(wry::WebContext::new(Some(user_data)));
+            let proxy_w = proxy.clone();
+            let webview = WebViewBuilder::with_web_context(ctx)
+                .with_background_color((0x22, 0x22, 0x22, 255))
+                .with_devtools(devtools)
+                .with_initialization_script(&init_script)
+                .with_ipc_handler(move |req: wry::http::Request<String>| {
+                    handle_ipc(req.body(), &proxy_w);
+                })
+                .build(&window)?;
+            cache::install(&webview);
+            webview.load_url(&args.url)?;
+            ActiveWebView::Wry(webview)
+        }
+    };
+
     window.set_visible(true);
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
-        let _keep_alive = &webview;
+        let _keep_alive = (&active_webview, &_web_context);
 
         match event {
             Event::WindowEvent {
@@ -254,6 +306,15 @@ fn main() -> anyhow::Result<()> {
                 #[cfg(target_os = "windows")]
                 set_timer_1ms(false);
                 *control_flow = ControlFlow::Exit;
+            }
+            Event::WindowEvent {
+                event: WindowEvent::Resized(size),
+                ..
+            } => {
+                #[cfg(target_os = "windows")]
+                if let ActiveWebView::Comp(cw) = &active_webview {
+                    cw.resize(size.width as i32, size.height as i32);
+                }
             }
             Event::UserEvent(CentEvent::SetFullscreen(fs)) => {
                 window.set_fullscreen(fs.then_some(Fullscreen::Borderless(None)));
