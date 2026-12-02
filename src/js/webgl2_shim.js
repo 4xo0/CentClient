@@ -1052,6 +1052,46 @@
       scheduleEndOfFrameFlush();
     }
 
+    function pushTriCol(x0, y0, c0, x1, y1, c1, x2, y2, c2) {
+      if (instCount > 0) flushUber();
+      if (polyVertCount + 3 > MAX_POLY_VERTS) flushPoly();
+      const o = polyVertCount * POLY_STRIDE_F32;
+      polyF32[o] = x0; polyF32[o + 1] = y0; polyU32[o + 2] = c0;
+      polyF32[o + 3] = x1; polyF32[o + 4] = y1; polyU32[o + 5] = c1;
+      polyF32[o + 6] = x2; polyF32[o + 7] = y2; polyU32[o + 8] = c2;
+      polyVertCount += 3;
+      scheduleEndOfFrameFlush();
+    }
+
+    function sampleGradStops(stops, t) {
+      const n = stops.length;
+      if (n === 0) return 0xffffffff;
+      if (t <= stops[0].o || n === 1) return applyAlpha(stops[0].u32, globalAlpha);
+      if (t >= stops[n - 1].o) return applyAlpha(stops[n - 1].u32, globalAlpha);
+      for (let i = 0; i < n - 1; i++) {
+        const s0 = stops[i], s1 = stops[i + 1];
+        if (t <= s1.o) {
+          const span = s1.o - s0.o;
+          const k = span > 1e-6 ? (t - s0.o) / span : 0;
+          const u0 = s0.u32, u1 = s1.u32;
+          const r = (u0 & 255) + ((u1 & 255) - (u0 & 255)) * k;
+          const g = ((u0 >>> 8) & 255) + (((u1 >>> 8) & 255) - ((u0 >>> 8) & 255)) * k;
+          const b = ((u0 >>> 16) & 255) + (((u1 >>> 16) & 255) - ((u0 >>> 16) & 255)) * k;
+          const a = (((u0 >>> 24) & 255) + (((u1 >>> 24) & 255) - ((u0 >>> 24) & 255)) * k) * globalAlpha;
+          return packRgba(r, g, b, a);
+        }
+      }
+      return applyAlpha(stops[n - 1].u32, globalAlpha);
+    }
+
+    function sampleLinearGrad(grad, lx, ly) {
+      const ga = grad._args;
+      const gx = ga[2] - ga[0], gy = ga[3] - ga[1];
+      const len2 = gx * gx + gy * gy;
+      const t = len2 > 1e-6 ? ((lx - ga[0]) * gx + (ly - ga[1]) * gy) / len2 : 0;
+      return sampleGradStops(grad._stops, t);
+    }
+
     let m0 = 1, m1 = 0, m2 = 0, m3 = 1, tx = 0, ty = 0;
     let fillStyle = "#000000";
     let fillU32 = 0xff000000;
@@ -1121,13 +1161,28 @@
     const pathOps = [];
     let pathHasCurves = false;
 
+    function tessellateArc(x, y, r, startAngle, endAngle, ccw) {
+      const dir = ccw ? -1 : 1;
+      let delta = ccw ? startAngle - endAngle : endAngle - startAngle;
+      if (delta >= 6.28318 || delta <= -6.28318) delta = 6.2831853;
+      else delta = ((delta % 6.2831853) + 6.2831853) % 6.2831853;
+      const segs = Math.max(4, Math.min(32, Math.ceil((delta * Math.max(r, 8)) / 6)));
+      for (let s = 0; s <= segs; s++) {
+        const a = startAngle + dir * (delta * (s / segs));
+        const px = x + Math.cos(a) * r;
+        const py = y + Math.sin(a) * r;
+        pathOps.push(s === 0 && pathOps.length === 0 ? 0 : 1, px, py);
+        pathCurX = px;
+        pathCurY = py;
+      }
+    }
+
     function upgradeToComplex() {
       if (pathKind === 3) return;
       pathOps.length = 0;
       pathHasCurves = false;
       if (pathKind === 1) {
-        pathOps.push(4, arcX, arcY, arcR, arcStart, arcStart + arcSweep, 0);
-        pathHasCurves = true;
+        tessellateArc(arcX, arcY, arcR, arcStart, arcStart + arcSweep, false);
       } else if (pathKind === 2) {
         pathOps.push(0, rectX, rectY);
         pathOps.push(1, rectX + rectW, rectY);
@@ -1354,6 +1409,100 @@
         }
       }
       flushSubPoly();
+    }
+
+    const _gradCols = [];
+    function fillGradPolygons(grad) {
+      let i = 0;
+      _polyPts.length = 0;
+      _gradCols.length = 0;
+
+      function flushSub() {
+        let n = _polyPts.length >> 1;
+        if (n > 2 && _polyPts[0] === _polyPts[(n - 1) * 2] && _polyPts[1] === _polyPts[(n - 1) * 2 + 1]) n--;
+        if (n >= 3) {
+          const x0 = _polyPts[0], y0 = _polyPts[1], c0 = _gradCols[0];
+          for (let k = 1; k < n - 1; k++) {
+            pushTriCol(x0, y0, c0, _polyPts[k * 2], _polyPts[k * 2 + 1], _gradCols[k], _polyPts[(k + 1) * 2], _polyPts[(k + 1) * 2 + 1], _gradCols[k + 1]);
+          }
+        }
+        _polyPts.length = 0;
+        _gradCols.length = 0;
+      }
+
+      while (i < pathOps.length) {
+        const op = pathOps[i++];
+        if (op === 0) {
+          flushSub();
+          const lx = pathOps[i++], ly = pathOps[i++];
+          _polyPts.push(m0 * lx + m2 * ly + tx, m1 * lx + m3 * ly + ty);
+          _gradCols.push(sampleLinearGrad(grad, lx, ly));
+        } else if (op === 1) {
+          const lx = pathOps[i++], ly = pathOps[i++];
+          _polyPts.push(m0 * lx + m2 * ly + tx, m1 * lx + m3 * ly + ty);
+          _gradCols.push(sampleLinearGrad(grad, lx, ly));
+        } else if (op === 2) {
+          flushSub();
+        } else if (op === 3) {
+          flushSub();
+          const rx = pathOps[i++], ry = pathOps[i++], rw = pathOps[i++], rh = pathOps[i++];
+          pushLinearGradRect(rx, ry, rw, rh, grad);
+        }
+      }
+      flushSub();
+    }
+
+    function pushGradSeg(ax, ay, bx, by, hw, c0, c1) {
+      const dx = bx - ax, dy = by - ay;
+      const len = Math.hypot(dx, dy);
+      if (len < 1e-4) return;
+      const nx = (-dy / len) * hw, ny = (dx / len) * hw;
+      pushTriCol(ax + nx, ay + ny, c0, bx + nx, by + ny, c1, bx - nx, by - ny, c1);
+      pushTriCol(ax + nx, ay + ny, c0, bx - nx, by - ny, c1, ax - nx, ay - ny, c0);
+    }
+
+    function strokeGradLines(grad, worldLw) {
+      const hw = worldLw * 0.5;
+      const multi = grad._stops.length > 2;
+      let cx = 0, cy = 0, sx = 0, sy = 0, hasCur = false;
+      let i = 0;
+      function emitSeg(x0, y0, x1, y1) {
+        const wx0 = m0 * x0 + m2 * y0 + tx, wy0 = m1 * x0 + m3 * y0 + ty;
+        const wx1 = m0 * x1 + m2 * y1 + tx, wy1 = m1 * x1 + m3 * y1 + ty;
+        const c0 = sampleLinearGrad(grad, x0, y0);
+        const c1 = sampleLinearGrad(grad, x1, y1);
+        if (multi) {
+          const mx = (x0 + x1) * 0.5, my = (y0 + y1) * 0.5;
+          const wmx = (wx0 + wx1) * 0.5, wmy = (wy0 + wy1) * 0.5;
+          const cm = sampleLinearGrad(grad, mx, my);
+          pushGradSeg(wx0, wy0, wmx, wmy, hw, c0, cm);
+          pushGradSeg(wmx, wmy, wx1, wy1, hw, cm, c1);
+        } else {
+          pushGradSeg(wx0, wy0, wx1, wy1, hw, c0, c1);
+        }
+      }
+      while (i < pathOps.length) {
+        const op = pathOps[i++];
+        if (op === 0) {
+          cx = pathOps[i++]; cy = pathOps[i++];
+          sx = cx; sy = cy; hasCur = true;
+        } else if (op === 1) {
+          const nx = pathOps[i++], ny = pathOps[i++];
+          if (hasCur) emitSeg(cx, cy, nx, ny);
+          cx = nx; cy = ny; hasCur = true;
+        } else if (op === 2) {
+          if (hasCur && (cx !== sx || cy !== sy)) {
+            emitSeg(cx, cy, sx, sy);
+            cx = sx; cy = sy;
+          }
+        } else if (op === 3) {
+          const rx = pathOps[i++], ry = pathOps[i++], rw = pathOps[i++], rh = pathOps[i++];
+          emitSeg(rx, ry, rx + rw, ry);
+          emitSeg(rx + rw, ry, rx + rw, ry + rh);
+          emitSeg(rx + rw, ry + rh, rx, ry + rh);
+          emitSeg(rx, ry + rh, rx, ry);
+        }
+      }
     }
 
     function isAscii(str) {
@@ -1687,8 +1836,7 @@
           arcStart = sa; arcSweep = sweep;
         } else {
           upgradeToComplex();
-          pathOps.push(4, x, y, r, startAngle, endAngle, ccw ? 1 : 0);
-          pathHasCurves = true;
+          tessellateArc(x, y, r, startAngle, endAngle, Boolean(ccw));
         }
       },
 
@@ -1788,6 +1936,17 @@
           fillSimplePolygons(applyAlpha(fillU32, globalAlpha));
           return;
         }
+        if (
+          pathKind === 3 &&
+          !pathHasCurves &&
+          fillGrad &&
+          fillGrad._kind === "linear" &&
+          fillGrad._stops.length >= 2 &&
+          (filter === "none" || filter === "")
+        ) {
+          fillGradPolygons(fillGrad);
+          return;
+        }
         computePathBB(shadowBlur * 2 + 6);
         renderFallbackBox((c) => { replayPathOn(c); c.fill(); }, _bb.minX, _bb.minY, _bb.maxX, _bb.maxY);
       },
@@ -1805,37 +1964,48 @@
           );
           return;
         }
-        if (pathKind === 3 && !pathHasCurves && !needsFallback(strokeIsComplex)) {
-          const col = applyAlpha(strokeU32, globalAlpha);
+        if (pathKind === 3 && !pathHasCurves && (filter === "none" || filter === "")) {
           const scaleAvg =
             m1 === 0 && m2 === 0
               ? 0.5 * (Math.abs(m0) + Math.abs(m3))
               : 0.5 * (Math.hypot(m0, m1) + Math.hypot(m2, m3));
           const worldLw = lineWidth * scaleAvg;
-          let cx = 0, cy = 0, sx = 0, sy = 0, hasCur = false;
-          let i = 0;
-          while (i < pathOps.length) {
-            const op = pathOps[i++];
-            if (op === 0) {
-              cx = pathOps[i++]; cy = pathOps[i++];
-              sx = cx; sy = cy; hasCur = true;
-            } else if (op === 1) {
-              const nx = pathOps[i++]; const ny = pathOps[i++];
-              if (hasCur) {
-                pushSdf(m0 * cx + m2 * cy + tx, m1 * cx + m3 * cy + ty, m0 * nx + m2 * ny + tx, m1 * nx + m3 * ny + ty, 1, 0, 0, 1, 0, 0, 4, worldLw, 0, 0, col, 0);
+          if (!strokeIsComplex) {
+            const emitPass = (lw, col) => {
+              let cx = 0, cy = 0, sx = 0, sy = 0, hasCur = false;
+              let i = 0;
+              while (i < pathOps.length) {
+                const op = pathOps[i++];
+                if (op === 0) {
+                  cx = pathOps[i++]; cy = pathOps[i++];
+                  sx = cx; sy = cy; hasCur = true;
+                } else if (op === 1) {
+                  const nx = pathOps[i++]; const ny = pathOps[i++];
+                  if (hasCur) {
+                    pushSdf(m0 * cx + m2 * cy + tx, m1 * cx + m3 * cy + ty, m0 * nx + m2 * ny + tx, m1 * nx + m3 * ny + ty, 1, 0, 0, 1, 0, 0, 4, lw, 0, 0, col, 0);
+                  }
+                  cx = nx; cy = ny; hasCur = true;
+                } else if (op === 2) {
+                  if (hasCur && (cx !== sx || cy !== sy)) {
+                    pushSdf(m0 * cx + m2 * cy + tx, m1 * cx + m3 * cy + ty, m0 * sx + m2 * sy + tx, m1 * sx + m3 * sy + ty, 1, 0, 0, 1, 0, 0, 4, lw, 0, 0, col, 0);
+                    cx = sx; cy = sy;
+                  }
+                } else if (op === 3) {
+                  const rx = pathOps[i++], ry = pathOps[i++], rw = pathOps[i++], rh = pathOps[i++];
+                  pushSdf(rx + rw * 0.5, ry + rh * 0.5, Math.abs(rw) * 0.5, Math.abs(rh) * 0.5, m0, m1, m2, m3, tx, ty, 3, lw / (scaleAvg || 1), 0, 0, col, 0);
+                }
               }
-              cx = nx; cy = ny; hasCur = true;
-            } else if (op === 2) {
-              if (hasCur && (cx !== sx || cy !== sy)) {
-                pushSdf(m0 * cx + m2 * cy + tx, m1 * cx + m3 * cy + ty, m0 * sx + m2 * sy + tx, m1 * sx + m3 * sy + ty, 1, 0, 0, 1, 0, 0, 4, worldLw, 0, 0, col, 0);
-                cx = sx; cy = sy;
-              }
-            } else if (op === 3) {
-              const rx = pathOps[i++], ry = pathOps[i++], rw = pathOps[i++], rh = pathOps[i++];
-              pushSdf(rx + rw * 0.5, ry + rh * 0.5, Math.abs(rw) * 0.5, Math.abs(rh) * 0.5, m0, m1, m2, m3, tx, ty, 3, lineWidth, 0, 0, col, 0);
+            };
+            if (shadowBlur > 0) {
+              emitPass(worldLw + shadowBlur * 1.4, applyAlpha(parseColor(shadowColor), globalAlpha * 0.35));
             }
+            emitPass(worldLw, applyAlpha(strokeU32, globalAlpha));
+            return;
           }
-          return;
+          if (strokeStyle instanceof CentGradient && strokeStyle._kind === "linear" && strokeStyle._stops.length >= 2) {
+            strokeGradLines(strokeStyle, worldLw);
+            return;
+          }
         }
         computePathBB(lineWidth * 2 + shadowBlur * 2 + 6);
         renderFallbackBox((c) => { replayPathOn(c); c.stroke(); }, _bb.minX, _bb.minY, _bb.maxX, _bb.maxY);
