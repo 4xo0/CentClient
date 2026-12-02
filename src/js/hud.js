@@ -290,6 +290,25 @@
     angRow.appendChild(angSel);
     panel.appendChild(angRow);
 
+    const feelRow = document.createElement("label");
+    feelRow.className = "settings-label";
+    feelRow.textContent = "Input Feel";
+    const feelSel = document.createElement("select");
+    feelSel.className = "settings-select";
+    for (const [val, txt] of [["raw", "Raw (0ms)"], ["crisp", "Crisp (12ms)"], ["smooth", "Smooth (45ms)"]]) {
+      const opt = document.createElement("option");
+      opt.value = val;
+      opt.textContent = txt;
+      feelSel.appendChild(opt);
+    }
+    feelSel.value = cfg.input_feel || "raw";
+    feelSel.onchange = () => {
+      cfg.input_feel = feelSel.value;
+      saveConfig();
+    };
+    feelRow.appendChild(feelSel);
+    panel.appendChild(feelRow);
+
     const posRow = document.createElement("label");
     posRow.className = "settings-label";
     posRow.textContent = "HUD Position";

@@ -27,36 +27,10 @@
 
   let gameState = null;
   let rendererRef = null;
-  let keyFlushPending = false;
-
-  function canFlush(s) {
-    return Boolean(s && !s.disconnected && !s.initial && s.self?.entity);
-  }
-
-  function scheduleInputFlush(ev) {
-    if (keyFlushPending || !gameState) return;
-    const tag = document.activeElement?.tagName;
-    if (tag === "INPUT" || tag === "TEXTAREA") return;
-    if (ev && ev.key >= "1" && ev.key <= "6") return;
-    keyFlushPending = true;
-    queueMicrotask(() => {
-      keyFlushPending = false;
-      const s = gameState;
-      if (!canFlush(s)) return;
-      if (s.keys && s.previousKeys && typeof s.keys.difference === "function") {
-        if (s.keys.difference(s.previousKeys).length > 0) {
-          window.__CC_CLEAR_PHASE?.();
-          try { s.processInputs(); } catch (_) {}
-        }
-      }
-    });
-  }
 
   watch("xpBar", (o) => typeof o.processInputs === "function", (o) => {
     gameState = o;
   });
-  window.addEventListener("keydown", scheduleInputFlush, false);
-  window.addEventListener("keyup", scheduleInputFlush, false);
 
   let lastBypassState = false;
   window.__CC_SET_BYPASS = (enabled) => {
@@ -295,7 +269,29 @@
       if (this.jitterWiden) {
         this.__ccIsLocal = true;
         this.jitterWiden = false;
-        if (this.tauMs > 45) this.tauMs = 45;
+      }
+
+      if (this.__ccIsLocal) {
+        const feel = cfg.input_feel || "raw";
+        if (feel === "raw") {
+          if (Number.isFinite(tx) && Number.isFinite(ty)) {
+            this.dispX = tx;
+            this.dispY = ty;
+            this.lastVx = vx || 0;
+            this.lastVy = vy || 0;
+          }
+          const out = this._ccOut || (this._ccOut = { x: 0, y: 0 });
+          out.x = tx;
+          out.y = ty;
+          return out;
+        }
+        if (feel === "crisp") {
+          this.tauMs = 12;
+          this.snapFactor = 0.25;
+        } else {
+          this.tauMs = 45;
+          this.snapFactor = 0;
+        }
       }
 
       const dt = Number.isFinite(frameDt) && frameDt > 0 ? Math.min(frameDt, 50) : 16.6667;

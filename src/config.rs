@@ -13,6 +13,7 @@ pub struct CentConfig {
     pub pred_fixes: bool,
     pub show_hud: bool,
     pub hud_corner: String,
+    pub input_feel: String,
     pub fullscreen: bool,
 }
 
@@ -28,6 +29,7 @@ impl Default for CentConfig {
             pred_fixes: true,
             show_hud: true,
             hud_corner: "tl".to_string(),
+            input_feel: "raw".to_string(),
             fullscreen: false,
         }
     }

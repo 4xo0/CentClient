@@ -55,8 +55,8 @@ use windows::core::{HSTRING, Interface, PCWSTR, PWSTR};
 const SUBCLASS_ID: usize = 0xCC01;
 const TIMER_FLUSH_MOVE: usize = 0xCC02;
 const MOVE_THROTTLE: Duration = Duration::from_millis(8);
-const DIRECT_THROTTLE: Duration = Duration::from_millis(4);
-const DIRECT_FLICK_MIN: Duration = Duration::from_micros(1500);
+const DIRECT_THROTTLE: Duration = Duration::from_millis(2);
+const DIRECT_FLICK_MIN: Duration = Duration::from_micros(1000);
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const MK_ALL_BUTTONS: u32 = 0x0001 | 0x0002 | 0x0010 | 0x0020 | 0x0040;
 
@@ -201,7 +201,7 @@ unsafe extern "system" fn subclass_proc(
                     state.pending_direct = Some(pt);
                     if !state.timer_armed {
                         unsafe {
-                            SetTimer(hwnd, TIMER_FLUSH_MOVE, 4, None);
+                            SetTimer(hwnd, TIMER_FLUSH_MOVE, 2, None);
                         }
                         state.timer_armed = true;
                     }
