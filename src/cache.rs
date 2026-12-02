@@ -181,7 +181,11 @@ mod imp {
         ),
         (
             "this.x=(i.pageX-t.left)/r,this.y=(i.pageY-t.top)/r}onMouseDown(e){",
+            "this.x=(i.pageX-t.left)/r,this.y=(i.pageY-t.top)/r;const _g=this.gameState;if(_g&&!this.inputBlocked&&!_g.initial&&!_g.disconnected&&!_g.usingGamepad&&_g.mouseDown&&_g.packetNumber!==this._ccFlickPkt&&window.__CC_CAMERA){const _sc=window.__CC_CAMERA.getScale?window.__CC_CAMERA.getScale():1;if(_sc>0){const _nx=Math.round((this.x-this.canvas.width*.5)/_sc),_ny=Math.round((this.y-this.canvas.height*.5)/_sc),_l=_g.mouseDown,_d1=Math.hypot(_l.x,_l.y),_d2=Math.hypot(_nx,_ny);if(_d1>4&&_d2>4&&(_l.x*_nx+_l.y*_ny)/(_d1*_d2)<.906||Math.abs(Math.min(1,_d1/150)-Math.min(1,_d2/150))>=.25){this._ccFlickPkt=_g.packetNumber,_g.mouseDown={x:_nx,y:_ny},window.__CC_CLEAR_PHASE?.(),_g.processInputs()}}}}onMouseDown(e){",
+        ),
+        (
             "this.x=(i.pageX-t.left)/r,this.y=(i.pageY-t.top)/r;if(!this.inputBlocked&&this.gameState&&!this.gameState.initial&&!this.gameState.disconnected&&!this.gameState.usingGamepad&&window.__CC_CAMERA){const a=pb.get();if(a.enableMouseMovement&&(a.toggleMouseMovement?this.mouseMovementToggled:this.isKeyTypeHeld(Fh.ENABLE_MOUSE_KEY))&&!this.isPointerOverButton()){const n=this.gameState.packetNumber;if(n!==this._ccFlickPkt){const l=this.gameState.mouseDown;this.updateMouseDirection(this.gameState,window.__CC_CAMERA);const s=this.gameState.mouseDown;if(s&&l){const d1=Math.hypot(l.x,l.y),d2=Math.hypot(s.x,s.y);if(d1>4&&d2>4&&(l.x*s.x+l.y*s.y)/(d1*d2)<.906||Math.abs(Math.min(1,d1/150)-Math.min(1,d2/150))>=.25){this._ccFlickPkt=n;this.gameState.processInputs()}}}}}}onMouseDown(e){",
+            "this.x=(i.pageX-t.left)/r,this.y=(i.pageY-t.top)/r;const _g=this.gameState;if(_g&&!this.inputBlocked&&!_g.initial&&!_g.disconnected&&!_g.usingGamepad&&_g.mouseDown&&_g.packetNumber!==this._ccFlickPkt&&window.__CC_CAMERA){const _sc=window.__CC_CAMERA.getScale?window.__CC_CAMERA.getScale():1;if(_sc>0){const _nx=Math.round((this.x-this.canvas.width*.5)/_sc),_ny=Math.round((this.y-this.canvas.height*.5)/_sc),_l=_g.mouseDown,_d1=Math.hypot(_l.x,_l.y),_d2=Math.hypot(_nx,_ny);if(_d1>4&&_d2>4&&(_l.x*_nx+_l.y*_ny)/(_d1*_d2)<.906||Math.abs(Math.min(1,_d1/150)-Math.min(1,_d2/150))>=.25){this._ccFlickPkt=_g.packetNumber,_g.mouseDown={x:_nx,y:_ny},window.__CC_CLEAR_PHASE?.(),_g.processInputs()}}}}onMouseDown(e){",
         ),
         (
             "initStep(e,t){e.timePreparing=Number.isFinite(this.timePreparing)?this.timePreparing:0,e.timeLurching=Number.isFinite(this.timeLurching)?this.timeLurching:0,e.angle=t.pred.angle,e.lurchSpeed=t.pred.lurchSpeed,e.slow=Jg(this),e.speed=Math.hypot(e.vx,e.vy)/(e.slow>0?e.slow:1),e.angleIncrement=t.tickTime/1e3*1.5,!0===this.reduced&&(e.angleIncrement*=.5),e.stomped=Number.isFinite(this.stompedStunTime)&&this.stompedStunTime>0}stepTick(e,t,r){if(0===t.timePreparing)if(0===t.timeLurching)t.timePreparing+=r.tickTime;else if(t.timeLurching+=r.tickTime,t.timeLurching>300)t.timeLurching=0,t.speed=0;else{const e=1-Math.pow(t.timeLurching/300,5);t.speed=t.lurchSpeed*Math.max(0,e)}else t.timePreparing+=r.tickTime,t.timePreparing>300?(t.timePreparing=0,t.timeLurching+=r.tickTime,t.speed=t.lurchSpeed):t.speed=t.lurchSpeed/4;if(!t.stomped){",
@@ -249,11 +253,11 @@ mod imp {
         ),
         (
             "this.canvas.addEventListener(\"mousemove\",a),",
-            "this.canvas.addEventListener(\"mousemove\",a),\"onpointerrawupdate\"in window&&this.canvas.addEventListener(\"pointerrawupdate\",a,{passive:!0}),",
+            "this.canvas.addEventListener(\"onpointerrawupdate\"in window?\"pointerrawupdate\":\"mousemove\",a,{passive:!0}),",
         ),
         (
             "this.canvas.removeEventListener(\"mousemove\",a),",
-            "this.canvas.removeEventListener(\"mousemove\",a),\"onpointerrawupdate\"in window&&this.canvas.removeEventListener(\"pointerrawupdate\",a),",
+            "this.canvas.removeEventListener(\"onpointerrawupdate\"in window?\"pointerrawupdate\":\"mousemove\",a),",
         ),
         (
             "renderEntitiesEffects(e){const t=this.context.fillStyle,r=this.context,i=r.canvas.width,a=r.canvas.height;if(pb.get().effectBlending){const t={};for(const r of e)for(const e of r.getEffectConfigs())e.internal||null===e.fillColor||(t[e.fillColor]||(t[e.fillColor]=[]),t[e.fillColor].push({entity:r,effectConfig:e}));for(const e in t){r.fillStyle=e,r.beginPath();for(const{entity:i,effectConfig:a}of t[e])i.addEffectPath(r,this.camera,a);r.closePath(),r.fill()}}else for(const t of e){const e=t.getEffectConfigs();if(e&&0!==e.length)for(const n of e){if(n.internal||null===n.fillColor)continue;const e=this.camera.toScale(n.internal?t.radius:n.radius),o=this.camera.getX(t.x),l=this.camera.getY(t.y);o+e<0||o-e>i||l+e<0||l-e>a||(r.beginPath(),t.addEffectPath(r,this.camera,n),r.fillStyle=n.fillColor,r.fill(),r.closePath())}}this.context.fillStyle=t}",
@@ -286,6 +290,15 @@ mod imp {
             return (Vec::new(), false);
         };
         let mut changed = false;
+        for dup in [
+            "\"onpointerrawupdate\"in window&&this.canvas.addEventListener(\"pointerrawupdate\",a,{passive:!0}),",
+            "\"onpointerrawupdate\"in window&&this.canvas.removeEventListener(\"pointerrawupdate\",a),",
+        ] {
+            if s.contains(dup) {
+                s = s.replace(dup, "");
+                changed = true;
+            }
+        }
         for &(from, to) in BUNDLE_PATCHES {
             if s.contains(from) {
                 s = s.replacen(from, to, 1);
