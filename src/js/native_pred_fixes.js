@@ -415,7 +415,7 @@
         const feel = cfg.input_feel || "crisp";
         const wasReset = this.dispX === undefined || this.dispY === undefined;
         let out;
-        if (feel === "raw") {
+        if (feel === "raw" || wasReset || !Number.isFinite(tx) || !Number.isFinite(ty)) {
           if (Number.isFinite(tx) && Number.isFinite(ty)) {
             this.dispX = tx;
             this.dispY = ty;
@@ -426,14 +426,30 @@
           out.x = tx;
           out.y = ty;
         } else {
-          if (feel === "crisp") {
-            this.tauMs = 16;
-            this.snapFactor = 0;
+          const tau = feel === "crisp" ? 16 : 45;
+          const tickMs = gameState && gameState.serverTickRate > 0 ? 1000 / gameState.serverTickRate : 16.6667;
+          const l = dt / tickMs;
+          const vxn = vx || 0;
+          const vyn = vy || 0;
+          const sx = this.dispX + vxn * l;
+          const sy = this.dispY + vyn * l;
+          const dx = tx - sx;
+          const dy = ty - sy;
+          const dist = Math.hypot(dx, dy);
+          const hardSnap = Math.max(Math.hypot(vxn, vyn), Number.isFinite(minSpeed) ? minSpeed : 0, 5) * 6;
+          if (dist > hardSnap) {
+            this.dispX = tx;
+            this.dispY = ty;
           } else {
-            this.tauMs = 45;
-            this.snapFactor = 0;
+            const k = 1 - Math.exp(-dt / tau);
+            this.dispX = sx + dx * k;
+            this.dispY = sy + dy * k;
           }
-          out = origApply.call(this, tx, ty, vx, vy, dt, minSpeed, false);
+          this.lastVx = vxn;
+          this.lastVy = vyn;
+          out = this._ccOut || (this._ccOut = { x: 0, y: 0 });
+          out.x = this.dispX;
+          out.y = this.dispY;
         }
         if (Number.isFinite(out.x) && Number.isFinite(out.y)) {
           if (!wasReset && Number.isFinite(this.__ccPrevOutX) && Number.isFinite(this.__ccPrevOutY)) {
