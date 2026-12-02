@@ -128,7 +128,10 @@
     #cc-hud{position:fixed;top:8px;left:8px;z-index:999998;pointer-events:none;contain:layout style paint;
       font:11px/1.35 Consolas,ui-monospace,monospace;color:#d4d4d8;
       background:rgba(9,9,11,.78);border:1px solid #27272a;padding:4px 7px;white-space:pre}
-    #leaderboard,#chat,.input-indicator{contain:layout style paint}
+    #leaderboard,#chat,.input-indicator,#prediction-hud{contain:layout style paint}
+    #prediction-hud{transition:none!important}
+    .quests,.relics{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;background-color:rgba(0,0,0,.88)!important}
+    .chat-message .server-important{animation:none!important;filter:none!important}
     #canvas{touch-action:none;user-select:none}
     #cc-loader{position:fixed;inset:0;z-index:999990;background:#222222;display:none;
       flex-direction:column;gap:12px;align-items:center;justify-content:center;pointer-events:none}
