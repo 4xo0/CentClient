@@ -82,7 +82,7 @@
   }
 
   const CSS = `
-    #cc-hud{position:fixed;top:8px;left:8px;z-index:999998;pointer-events:none;
+    #cc-hud{position:fixed;top:8px;left:8px;z-index:999998;pointer-events:none;contain:layout style paint;
       font:11px/1.35 Consolas,ui-monospace,monospace;color:#d4d4d8;
       background:rgba(9,9,11,.78);border:1px solid #27272a;padding:4px 7px;white-space:pre}
     #cc-loader{position:fixed;inset:0;z-index:999990;background:#222222;display:none;
@@ -291,17 +291,22 @@
 
     if (cfg.show_hud && !window.__CENT_GL_STATS?.active) startRafCounter();
 
+    let lastHudText = "";
     setInterval(() => {
       if (!cfg.show_hud) return;
       const g = window.__CENT_GL_STATS;
+      let next;
       if (g?.active) {
-        hudEl.textContent =
-          `gl2 ${g.fps}fps ${g.frameMs.toFixed(1)}ms | dc:${g.drawCalls} sdf:${g.sdfInstances} tri:${g.polyTris} tex:${g.texQuads} fb:${g.fallbackDraws}`;
+        next = `gl2 ${g.fps}fps ${g.frameMs.toFixed(1)}ms | dc:${g.drawCalls} sdf:${g.sdfInstances} tri:${g.polyTris} tex:${g.texQuads} fb:${g.fallbackDraws}`;
       } else {
         startRafCounter();
-        hudEl.textContent = `2d ${rafFps}fps`;
+        next = `2d ${rafFps}fps`;
       }
-    }, 250);
+      if (next !== lastHudText) {
+        lastHudText = next;
+        hudEl.textContent = next;
+      }
+    }, 500);
 
     const appRoot = document.getElementById("app") || document.body;
     const obs = new MutationObserver((mutations) => {

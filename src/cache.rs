@@ -235,6 +235,14 @@ mod imp {
             "updateChat(e,t){const r=Object.values(e||{}),i=[...new Set(r.map((e=>e.name)).filter(Boolean))].sort(((e,t)=>e.localeCompare(t))),a=this.state.chatProps.playerNames||[],n=a.length===i.length&&a.every(((e,t)=>e===i[t]));if(null===t)return void this.setState({chatProps:{...this.initialChatProps(),playerNames:i}});if(void 0===t)return void(n||this.setState({chatProps:{...this.state.chatProps,playerNames:i}}));",
             "updateChat(e,t){if(void 0===t){let c=0,h=0;if(e)for(const k in e){c++;const s=e[k]?.name;if(s)for(let j=0;j<s.length;j++)h=(h*31+s.charCodeAt(j))|0}if(c===this._ccChatCnt&&h===this._ccChatHash)return;this._ccChatCnt=c,this._ccChatHash=h}const r=Object.values(e||{}),i=[...new Set(r.map((e=>e.name)).filter(Boolean))].sort(((e,t)=>e.localeCompare(t))),a=this.state.chatProps.playerNames||[],n=a.length===i.length&&a.every(((e,t)=>e===i[t]));if(null===t)return void this.setState({chatProps:{...this.initialChatProps(),playerNames:i}});if(void 0===t)return void(n||this.setState({chatProps:{...this.state.chatProps,playerNames:i}}));",
         ),
+        (
+            "updateLeaderboard(e,t){if(null===e)return void this.setState({leaderboardProps:this.initialLeaderboardProps()});if(void 0===e)return;const r=Object.values(e);this.setState({leaderboardProps:{players:r,self:t,gameState:this.gameState}})}",
+            "updateLeaderboard(e,t){if(null===e)return this._ccLbLast=0,void this.setState({leaderboardProps:this.initialLeaderboardProps()});if(void 0===e)return;const n=performance.now();if(n-(this._ccLbLast||0)<350)return;this._ccLbLast=n;const r=Object.values(e);this.setState({leaderboardProps:{players:r,self:t,gameState:this.gameState}})}",
+        ),
+        (
+            "void 0!==i&&(t.id===this.selfId&&void 0===this.self.entity&&(this.self.id=t.id,this.self.entity=new Tx,this.self.entity.unionState(i),this.latestServerSelfEntity.unionState(i),this.entities[t.id]=this.self.entity),t.id===this.self.id?(this.latestServerSelfEntity.applyState(t),t.name&&(this.name=t.name)):void 0!==t.x&&void 0!==t.y&&3===Object.keys(t).length?i.applyPackedPosition(t.x,t.y):i.applyState(t))}",
+            "if(void 0!==i){t.id===this.selfId&&void 0===this.self.entity&&(this.self.id=t.id,this.self.entity=new Tx,this.self.entity.unionState(i),this.latestServerSelfEntity.unionState(i),this.entities[t.id]=this.self.entity);if(t.id===this.self.id){this.latestServerSelfEntity.applyState(t),t.name&&(this.name=t.name)}else if(void 0!==t.x&&void 0!==t.y){let c=0;for(const k in t)if(++c>3)break;3===c?i.applyPackedPosition(t.x,t.y):i.applyState(t)}else i.applyState(t)}}",
+        ),
     ];
 
     fn patch_bundle(url: &str, bytes: Vec<u8>) -> (Vec<u8>, bool) {
