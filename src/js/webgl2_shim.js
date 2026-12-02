@@ -704,7 +704,7 @@
       return entry;
     }
 
-    const ATLAS_SIZE = 1024;
+    const ATLAS_SIZE = 2048;
     const glyphCanvas = document.createElement("canvas");
     glyphCanvas.width = 512;
     glyphCanvas.height = 64;
