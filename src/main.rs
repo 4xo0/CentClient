@@ -201,12 +201,21 @@ fn main() -> anyhow::Result<()> {
 
     let init_script = build_init_script(&cfg, &args);
     let devtools = cfg!(debug_assertions) || args.devtools;
+    let mouse_bypass = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
 
-    fn handle_ipc(body: &str, proxy: &tao::event_loop::EventLoopProxy<CentEvent>) {
+    fn handle_ipc(
+        body: &str,
+        proxy: &tao::event_loop::EventLoopProxy<CentEvent>,
+        mouse_bypass: &std::sync::atomic::AtomicBool,
+    ) {
         let Ok(val) = serde_json::from_str::<serde_json::Value>(body) else {
             return;
         };
         match val.get("action").and_then(|v| v.as_str()) {
+            Some("mouse_bypass") => {
+                let on = val.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false);
+                mouse_bypass.store(on, std::sync::atomic::Ordering::Relaxed);
+            }
             Some("save_config") => {
                 if let Some(cfg_val) = val.get("config")
                     && let Ok(new_cfg) = serde_json::from_value::<CentConfig>(cfg_val.clone())
@@ -243,13 +252,15 @@ fn main() -> anyhow::Result<()> {
             use tao::platform::windows::WindowExtWindows;
             let browser_args = build_browser_args(&cfg);
             let proxy_c = proxy.clone();
+            let mb_c = mouse_bypass.clone();
             webview_comp::CompWebView::new(
                 window.hwnd(),
                 &user_data,
                 &browser_args,
                 &init_script,
                 devtools,
-                move |body| handle_ipc(&body, &proxy_c),
+                mouse_bypass.clone(),
+                move |body| handle_ipc(&body, &proxy_c, &mb_c),
             )
         };
         #[cfg(target_os = "windows")]
@@ -260,13 +271,14 @@ fn main() -> anyhow::Result<()> {
         } else {
             let ctx = _web_context.insert(wry::WebContext::new(Some(user_data)));
             let proxy_w = proxy.clone();
+            let mb_w = mouse_bypass.clone();
             use wry::WebViewBuilderExtWindows;
             let webview = WebViewBuilder::with_web_context(ctx)
                 .with_background_color((0x22, 0x22, 0x22, 255))
                 .with_devtools(devtools)
                 .with_initialization_script(&init_script)
                 .with_ipc_handler(move |req: wry::http::Request<String>| {
-                    handle_ipc(req.body(), &proxy_w);
+                    handle_ipc(req.body(), &proxy_w, &mb_w);
                 })
                 .with_additional_browser_args(&build_browser_args(&cfg))
                 .build(&window)?;
@@ -278,12 +290,13 @@ fn main() -> anyhow::Result<()> {
         {
             let ctx = _web_context.insert(wry::WebContext::new(Some(user_data)));
             let proxy_w = proxy.clone();
+            let mb_w = mouse_bypass.clone();
             let webview = WebViewBuilder::with_web_context(ctx)
                 .with_background_color((0x22, 0x22, 0x22, 255))
                 .with_devtools(devtools)
                 .with_initialization_script(&init_script)
                 .with_ipc_handler(move |req: wry::http::Request<String>| {
-                    handle_ipc(req.body(), &proxy_w);
+                    handle_ipc(req.body(), &proxy_w, &mb_w);
                 })
                 .build(&window)?;
             cache::install(&webview);

@@ -58,6 +58,34 @@
   window.addEventListener("keydown", scheduleInputFlush, false);
   window.addEventListener("keyup", scheduleInputFlush, false);
 
+  let lastBypassState = false;
+  window.__CC_SET_BYPASS = (enabled) => {
+    const next = Boolean(enabled);
+    if (next === lastBypassState) return;
+    lastBypassState = next;
+    try {
+      window.ipc?.postMessage(JSON.stringify({ action: "mouse_bypass", enabled: next }));
+    } catch (_) {}
+  };
+  window.addEventListener("blur", () => window.__CC_SET_BYPASS(false));
+  if (window.chrome?.webview?.addEventListener) {
+    window.chrome.webview.addEventListener("message", (ev) => {
+      const d = ev.data;
+      if (typeof d !== "string" || d.charCodeAt(0) !== 109 || d.charCodeAt(1) !== 58) return;
+      const comma = d.indexOf(",", 2);
+      if (comma <= 2) return;
+      const dpr = window.devicePixelRatio || 1;
+      const cx = +d.slice(2, comma) / dpr;
+      const cy = +d.slice(comma + 1) / dpr;
+      window.__CC_DIRECT_MOUSE?.(cx, cy);
+      const p = window.__CENT_PROF;
+      if (p) {
+        p.dmCount++;
+        p.lastMoveMs = performance.now();
+      }
+    });
+  }
+
   let canvasHooked = false;
   function hookCanvasInput(c) {
     if (canvasHooked || !c) return;

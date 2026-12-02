@@ -5,7 +5,8 @@ use std::cell::RefCell;
 use std::ffi::c_void;
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_COLOR, COREWEBVIEW2_MOUSE_EVENT_KIND,
@@ -53,27 +54,78 @@ use windows::core::{HSTRING, Interface, PCWSTR, PWSTR};
 const SUBCLASS_ID: usize = 0xCC01;
 const TIMER_FLUSH_MOVE: usize = 0xCC02;
 const MOVE_THROTTLE: Duration = Duration::from_millis(8);
+const DIRECT_THROTTLE: Duration = Duration::from_millis(4);
+const DIRECT_FLICK_MIN: Duration = Duration::from_micros(1500);
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const MK_ALL_BUTTONS: u32 = 0x0001 | 0x0002 | 0x0010 | 0x0020 | 0x0040;
 
 struct SubclassState {
     comp: ICoreWebView2CompositionController,
     controller: ICoreWebView2Controller,
+    webview: ICoreWebView2,
+    mouse_bypass: Arc<AtomicBool>,
     last_move_sent: Instant,
+    last_direct_pt: POINT,
+    last_direct_dir: (f32, f32),
     pending_move: Option<(POINT, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS)>,
+    pending_direct: Option<POINT>,
     timer_armed: bool,
     tracking_leave: bool,
 }
 
 impl SubclassState {
-    fn flush_pending_move(&mut self, hwnd: HWND) {
-        if let Some((pt, vk)) = self.pending_move.take() {
-            if self.timer_armed {
-                unsafe {
-                    let _ = KillTimer(hwnd, TIMER_FLUSH_MOVE);
-                }
-                self.timer_armed = false;
+    fn cancel_timer(&mut self, hwnd: HWND) {
+        if self.timer_armed {
+            unsafe {
+                let _ = KillTimer(hwnd, TIMER_FLUSH_MOVE);
             }
+            self.timer_armed = false;
+        }
+    }
+
+    fn send_direct_move(&mut self, pt: POINT) {
+        let dx = (pt.x - self.last_direct_pt.x) as f32;
+        let dy = (pt.y - self.last_direct_pt.y) as f32;
+        let d2 = dx * dx + dy * dy;
+        if d2 >= 4.0 {
+            let inv = d2.sqrt().recip();
+            self.last_direct_dir = (dx * inv, dy * inv);
+        }
+        self.last_direct_pt = pt;
+        self.last_move_sent = Instant::now();
+        let msg = HSTRING::from(format!("m:{},{}", pt.x, pt.y));
+        unsafe {
+            let _ = self.webview.PostWebMessageAsString(PCWSTR(msg.as_ptr()));
+        }
+    }
+
+    fn is_direct_flick(&self, pt: POINT) -> bool {
+        let dx = (pt.x - self.last_direct_pt.x) as f32;
+        let dy = (pt.y - self.last_direct_pt.y) as f32;
+        let d2 = dx * dx + dy * dy;
+        if d2 >= 400.0 {
+            return true;
+        }
+        if d2 >= 16.0 {
+            let (px, py) = self.last_direct_dir;
+            if px != 0.0 || py != 0.0 {
+                let dot = (dx * px + dy * py) / d2.sqrt();
+                if dot < 0.7 {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn flush_pending_move(&mut self, hwnd: HWND) {
+        if let Some(pt) = self.pending_direct.take() {
+            self.cancel_timer(hwnd);
+            self.send_direct_move(pt);
+            return;
+        }
+        if let Some((pt, vk)) = self.pending_move.take() {
+            self.cancel_timer(hwnd);
             self.last_move_sent = Instant::now();
             unsafe {
                 let _ = self
@@ -135,15 +187,31 @@ unsafe extern "system" fn subclass_proc(
                 state.tracking_leave = true;
             }
             let pt = lparam_point(lparam);
+            if state.mouse_bypass.load(Ordering::Relaxed) {
+                state.pending_move = None;
+                let elapsed = state.last_move_sent.elapsed();
+                if elapsed >= DIRECT_THROTTLE
+                    || (elapsed >= DIRECT_FLICK_MIN && state.is_direct_flick(pt))
+                {
+                    state.pending_direct = None;
+                    state.cancel_timer(hwnd);
+                    state.send_direct_move(pt);
+                } else {
+                    state.pending_direct = Some(pt);
+                    if !state.timer_armed {
+                        unsafe {
+                            SetTimer(hwnd, TIMER_FLUSH_MOVE, 4, None);
+                        }
+                        state.timer_armed = true;
+                    }
+                }
+                return LRESULT(0);
+            }
+            state.pending_direct = None;
             let vk = wparam_vkeys(wparam);
             if state.last_move_sent.elapsed() >= MOVE_THROTTLE {
                 state.pending_move = None;
-                if state.timer_armed {
-                    unsafe {
-                        let _ = KillTimer(hwnd, TIMER_FLUSH_MOVE);
-                    }
-                    state.timer_armed = false;
-                }
+                state.cancel_timer(hwnd);
                 state.last_move_sent = Instant::now();
                 state.send_mouse(COREWEBVIEW2_MOUSE_EVENT_KIND_MOVE, vk, 0, pt);
             } else {
@@ -163,6 +231,7 @@ unsafe extern "system" fn subclass_proc(
         }
         WM_MOUSELEAVE => {
             state.tracking_leave = false;
+            state.mouse_bypass.store(false, Ordering::Relaxed);
             state.flush_pending_move(hwnd);
             state.send_mouse(
                 COREWEBVIEW2_MOUSE_EVENT_KIND_LEAVE,
@@ -177,12 +246,9 @@ unsafe extern "system" fn subclass_proc(
             let pt = lparam_point(lparam);
             let vk = wparam_vkeys(wparam);
             state.pending_move = None;
-            if state.timer_armed {
-                unsafe {
-                    let _ = KillTimer(hwnd, TIMER_FLUSH_MOVE);
-                }
-                state.timer_armed = false;
-            }
+            state.pending_direct = None;
+            state.cancel_timer(hwnd);
+            state.last_direct_pt = pt;
             state.last_move_sent = Instant::now();
             state.send_mouse(COREWEBVIEW2_MOUSE_EVENT_KIND_MOVE, vk, 0, pt);
             let (kind, data) = match msg {
@@ -215,12 +281,9 @@ unsafe extern "system" fn subclass_proc(
             let pt = lparam_point(lparam);
             let vk = wparam_vkeys(wparam);
             state.pending_move = None;
-            if state.timer_armed {
-                unsafe {
-                    let _ = KillTimer(hwnd, TIMER_FLUSH_MOVE);
-                }
-                state.timer_armed = false;
-            }
+            state.pending_direct = None;
+            state.cancel_timer(hwnd);
+            state.last_direct_pt = pt;
             state.last_move_sent = Instant::now();
             state.send_mouse(COREWEBVIEW2_MOUSE_EVENT_KIND_MOVE, vk, 0, pt);
             let (kind, data) = match msg {
@@ -281,6 +344,8 @@ unsafe extern "system" fn subclass_proc(
                         .controller
                         .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
                 }
+            } else {
+                state.mouse_bypass.store(false, Ordering::Relaxed);
             }
         }
         WM_SIZE => {
@@ -328,6 +393,7 @@ impl CompWebView {
         browser_args: &str,
         init_script: &str,
         devtools: bool,
+        mouse_bypass: Arc<AtomicBool>,
         ipc_handler: impl Fn(String) + 'static,
     ) -> Result<Self> {
         let hwnd = HWND(hwnd_raw as *mut c_void);
@@ -489,8 +555,13 @@ impl CompWebView {
         let sub_state = Box::new(SubclassState {
             comp: comp.clone(),
             controller: controller.clone(),
+            webview: webview.clone(),
+            mouse_bypass,
             last_move_sent: Instant::now() - MOVE_THROTTLE,
+            last_direct_pt: POINT { x: 0, y: 0 },
+            last_direct_dir: (0.0, 0.0),
             pending_move: None,
+            pending_direct: None,
             timer_armed: false,
             tracking_leave: false,
         });

@@ -62,12 +62,12 @@
     ];
     if (p) {
       lines.push(
-        `input: mm=${p.mmHz}Hz (peak ${p.peakMmHz}Hz) pm=${p.pmHz}Hz (peak ${p.peakPmHz}Hz)`,
+        `input: mm=${p.mmHz}Hz (peak ${p.peakMmHz}Hz) pm=${p.pmHz}Hz (peak ${p.peakPmHz}Hz) dm=${p.dmHz || 0}Hz (peak ${p.peakDmHz || 0}Hz)`,
         formatBucket("prof no-mm idle  ", p.noMmIdle, false),
         formatBucket("prof no-mm active", p.noMmActive, false),
         formatBucket("prof on-mm frame ", p.onMm, false),
         p.worstWin
-          ? `${formatBucket("prof worst-mouse ", p.worstWin, true)} mm=${p.worstWin.mmHz}Hz pm=${p.worstWin.pmHz}Hz`
+          ? `${formatBucket("prof worst-mouse ", p.worstWin, true)} mm=${p.worstWin.mmHz}Hz pm=${p.worstWin.pmHz}Hz dm=${p.worstWin.dmHz || 0}Hz`
           : "prof worst-mouse : n=0"
       );
     }

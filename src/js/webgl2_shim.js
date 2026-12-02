@@ -30,11 +30,14 @@
     mouseDown: false,
     mmCount: 0,
     pmCount: 0,
+    dmCount: 0,
     rateLastMs: performance.now(),
     mmHz: 0,
     pmHz: 0,
+    dmHz: 0,
     peakMmHz: 0,
     peakPmHz: 0,
+    peakDmHz: 0,
     prepMs: 0,
     areaMs: 0,
     entMs: 0,
@@ -472,16 +475,18 @@
   }
 
   function createWebGL2Context2D(canvas) {
-    const gl = origGetContext.call(canvas, "webgl2", {
+    const glOpts = {
       alpha: false,
       antialias: false,
       depth: false,
       stencil: false,
       premultipliedAlpha: true,
       preserveDrawingBuffer: false,
-      desynchronized: false,
+      desynchronized: true,
       powerPreference: "high-performance",
-    });
+    };
+    const gl = origGetContext.call(canvas, "webgl2", glOpts)
+      || origGetContext.call(canvas, "webgl2", { ...glOpts, desynchronized: false });
     if (!gl) return null;
 
     const dbgInfo = gl.getExtension("WEBGL_debug_renderer_info");
@@ -845,6 +850,7 @@
       flushPending = false;
       const flushT0 = performance.now();
       flushAll();
+      gl.flush();
       const now = performance.now();
       const flushMs = now - flushT0;
       const renderMs = now - frameStartMs;
@@ -896,18 +902,22 @@
         stats.fps = curFps;
         const wMmHz = Math.round((prof.mmCount * 1000) / dt);
         const wPmHz = Math.round((prof.pmCount * 1000) / dt);
+        const wDmHz = Math.round((prof.dmCount * 1000) / dt);
         prof.mmHz = wMmHz;
         prof.pmHz = wPmHz;
+        prof.dmHz = wDmHz;
         if (wMmHz > prof.peakMmHz) prof.peakMmHz = wMmHz;
         if (wPmHz > prof.peakPmHz) prof.peakPmHz = wPmHz;
+        if (wDmHz > prof.peakDmHz) prof.peakDmHz = wDmHz;
         const w = prof.win;
-        if (w.n >= 40 && wMmHz >= 100 && (!prof.worstWin || curFps < prof.worstWin.fps)) {
+        if (w.n >= 40 && (wMmHz >= 60 || wDmHz >= 60) && (!prof.worstWin || curFps < prof.worstWin.fps)) {
           const inv = 1 / w.n;
           prof.worstWin = {
             fps: curFps,
             n: w.n,
             mmHz: wMmHz,
             pmHz: wPmHz,
+            dmHz: wDmHz,
             dt: w.dt * inv,
             render: w.render * inv,
             gap: w.gap * inv,
@@ -921,6 +931,7 @@
         w.n = w.dt = w.render = w.gap = w.prep = w.area = w.ent = w.hud = w.flush = 0;
         prof.mmCount = 0;
         prof.pmCount = 0;
+        prof.dmCount = 0;
         prof.rateLastMs = now;
         fpsFrames = 0;
         fpsLastMs = now;
