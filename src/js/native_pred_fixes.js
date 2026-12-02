@@ -409,29 +409,12 @@
         this.jitterWiden = false;
       }
 
+      const dt = Number.isFinite(frameDt) && frameDt > 0 ? Math.min(frameDt, 50) : 16.6667;
+
       if (this.__ccIsLocal) {
-        const feel = cfg.input_feel || "raw";
-        if (Number.isFinite(tx) && Number.isFinite(ty)) {
-          if (Number.isFinite(this.__ccPrevTx) && Number.isFinite(this.__ccPrevTy)) {
-            const jDist = Math.hypot(tx - this.__ccPrevTx, ty - this.__ccPrevTy);
-            const dtMs = Number.isFinite(frameDt) && frameDt > 0 ? Math.min(frameDt, 50) : 16.6667;
-            const expDist = Math.hypot(vx || 0, vy || 0) * (dtMs / 33.333) + 2;
-            if (jDist > Math.max(expDist * 2.5, 8)) {
-              diag.snaps8++;
-              if (jDist > 20) diag.snaps20++;
-              if (jDist > diag.maxJumpPx) diag.maxJumpPx = jDist;
-              const net = window.__CC_NET ? window.__CC_NET() : null;
-              const live = gameState && gameState._ccLiveMouse ? gameState._ccLiveMouse.length : 0;
-              pushRing(
-                diag.snaps,
-                `t=${performance.now().toFixed(1)} pkt=${gameState ? gameState.packetNumber : -1} onPkt=${diag.onPktFrame ? 1 : 0} feel=${feel} dt=${dtMs.toFixed(2)}ms jump=${jDist.toFixed(1)}px (${this.__ccPrevTx.toFixed(1)},${this.__ccPrevTy.toFixed(1)})->(${tx.toFixed(1)},${ty.toFixed(1)}) v=(${(vx || 0).toFixed(1)},${(vy || 0).toFixed(1)}) lead=${net ? (net.lead || 0).toFixed(2) : 0}t elap=${net ? (net.elap || 0).toFixed(1) : 0}ms cmd=${net ? (net.cmdLen || 0) : 0} live=${live}`,
-                20
-              );
-            }
-          }
-          this.__ccPrevTx = tx;
-          this.__ccPrevTy = ty;
-        }
+        const feel = cfg.input_feel || "crisp";
+        const wasReset = this.dispX === undefined || this.dispY === undefined;
+        let out;
         if (feel === "raw") {
           if (Number.isFinite(tx) && Number.isFinite(ty)) {
             this.dispX = tx;
@@ -439,27 +422,50 @@
             this.lastVx = vx || 0;
             this.lastVy = vy || 0;
           }
-          const out = this._ccOut || (this._ccOut = { x: 0, y: 0 });
+          out = this._ccOut || (this._ccOut = { x: 0, y: 0 });
           out.x = tx;
           out.y = ty;
-          return out;
-        }
-        if (feel === "crisp") {
-          this.tauMs = 12;
-          this.snapFactor = 0.25;
         } else {
-          this.tauMs = 45;
-          this.snapFactor = 0;
+          if (feel === "crisp") {
+            this.tauMs = 16;
+            this.snapFactor = 0;
+          } else {
+            this.tauMs = 45;
+            this.snapFactor = 0;
+          }
+          out = origApply.call(this, tx, ty, vx, vy, dt, minSpeed, false);
         }
+        if (Number.isFinite(out.x) && Number.isFinite(out.y)) {
+          if (!wasReset && Number.isFinite(this.__ccPrevOutX) && Number.isFinite(this.__ccPrevOutY)) {
+            const jDist = Math.hypot(out.x - this.__ccPrevOutX, out.y - this.__ccPrevOutY);
+            const expDist = Math.hypot(vx || 0, vy || 0) * (dt / 16.6667) + 2;
+            if (jDist > Math.max(expDist * 2.5, 8)) {
+              diag.snaps8++;
+              if (jDist > 20) diag.snaps20++;
+              if (jDist > diag.maxJumpPx) diag.maxJumpPx = jDist;
+              const rawJump = Number.isFinite(this.__ccPrevTx) ? Math.hypot(tx - this.__ccPrevTx, ty - this.__ccPrevTy) : 0;
+              const net = window.__CC_NET ? window.__CC_NET() : null;
+              const live = gameState && gameState._ccLiveMouse ? gameState._ccLiveMouse.length : 0;
+              pushRing(
+                diag.snaps,
+                `t=${performance.now().toFixed(1)} pkt=${gameState ? gameState.packetNumber : -1} onPkt=${diag.onPktFrame ? 1 : 0} feel=${feel} dt=${dt.toFixed(2)}ms vis=${jDist.toFixed(1)}px raw=${rawJump.toFixed(1)}px (${this.__ccPrevOutX.toFixed(1)},${this.__ccPrevOutY.toFixed(1)})->(${out.x.toFixed(1)},${out.y.toFixed(1)}) v=(${(vx || 0).toFixed(1)},${(vy || 0).toFixed(1)}) lead=${net ? (net.lead || 0).toFixed(2) : 0}t elap=${net ? (net.elap || 0).toFixed(1) : 0}ms cmd=${net ? (net.cmdLen || 0) : 0} live=${live}`,
+                20
+              );
+            }
+          }
+          this.__ccPrevOutX = out.x;
+          this.__ccPrevOutY = out.y;
+          this.__ccPrevTx = tx;
+          this.__ccPrevTy = ty;
+        }
+        return out;
       }
-
-      const dt = Number.isFinite(frameDt) && frameDt > 0 ? Math.min(frameDt, 50) : 16.6667;
 
       if (Number.isFinite(tx) && Number.isFinite(ty)) {
         const vel = Math.hypot(vx || 0, vy || 0);
         const speed = Math.max(vel, Number.isFinite(minSpeed) ? minSpeed : 0, 1);
 
-        if (!this.__ccIsLocal && Number.isFinite(this.__ccPrevTx) && Number.isFinite(this.__ccPrevTy)) {
+        if (Number.isFinite(this.__ccPrevTx) && Number.isFinite(this.__ccPrevTy)) {
           if (Math.hypot(tx - this.__ccPrevTx, ty - this.__ccPrevTy) > Math.max(speed * 3.5, 32)) {
             this.dispX = tx;
             this.dispY = ty;
@@ -476,7 +482,7 @@
         this.__ccPrevTx = tx;
         this.__ccPrevTy = ty;
 
-        if (!this.__ccIsLocal && vel < 0.05 && Number.isFinite(this.dispX) && Number.isFinite(this.dispY)) {
+        if (vel < 0.05 && Number.isFinite(this.dispX) && Number.isFinite(this.dispY)) {
           if (Math.hypot(tx - this.dispX, ty - this.dispY) > Math.max((minSpeed || 0) * 2, 16)) {
             this.dispX = tx;
             this.dispY = ty;
@@ -490,7 +496,7 @@
         }
       }
 
-      return origApply.call(this, tx, ty, vx, vy, dt, minSpeed, this.__ccIsLocal ? false : decel);
+      return origApply.call(this, tx, ty, vx, vy, dt, minSpeed, decel);
     };
   });
 

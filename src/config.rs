@@ -29,7 +29,7 @@ impl Default for CentConfig {
             pred_fixes: true,
             show_hud: true,
             hud_corner: "tl".to_string(),
-            input_feel: "raw".to_string(),
+            input_feel: "crisp".to_string(),
             fullscreen: false,
         }
     }
