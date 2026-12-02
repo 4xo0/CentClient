@@ -720,6 +720,7 @@
 
     const atlasMap = new Map();
     const fontTables = new Map();
+    const measureCache = new Map();
     let lastFontKey = "";
     let lastFontTable = null;
     let atlasX = 2;
@@ -2266,8 +2267,15 @@
       },
 
       measureText(text) {
+        const s = String(text);
+        const k = font + "|" + s;
+        let m = measureCache.get(k);
+        if (m !== undefined) return m;
         glyphCtx.font = font;
-        return glyphCtx.measureText(String(text));
+        m = glyphCtx.measureText(s);
+        if (measureCache.size >= 512) measureCache.clear();
+        measureCache.set(k, m);
+        return m;
       },
 
       createLinearGradient(x0, y0, x1, y1) {

@@ -339,6 +339,22 @@ mod imp {
             "renderGlLighting(e){this.glLighting.resetSources();const t=Boolean(e.predictedArea&&e.predictedAreaEntity);for(const r of Object.values(e.entities)){if(t&&!this.isSelfEntity(e,r))continue;const{x:i,y:a}=r.getRenderPos();null!=r.lightRadius&&this.glLighting.addCircleLight(r.lightRadius,i,a,1,r.lightColor),null!=r.lightRectangle&&this.glLighting.addRectangleLight(r.lightRectangle),r.burning&&this.glLighting.addCircleLight(4*r.radius,i,a,3);for(const e of r.getEffectConfigs())e.hasLight&&(e.cone&&this.glLighting.addConeLight(i,a,r.radius,e.inputAngle,e.cone.innerAngle*Math.PI/180,e.cone.distance,3),e.circle&&this.glLighting.addCircleLight(e.circle.radius,i,a,e.circle.intensity,e.circle.lightColor))}const r=Math.max(0,Math.min(1,this.getActiveArea(e).lighting));this.glLighting.renderAndComposite(this.camera,r)}",
             "renderGlLighting(e){const gl=this.glLighting;gl.resetSources();const t=Boolean(e.predictedArea&&e.predictedAreaEntity),em=e.entities;for(const k in em){const r=em[k];if(t&&!this.isSelfEntity(e,r))continue;const p=r.getRenderPos(),i=p.x,a=p.y;null!=r.lightRadius&&gl.addCircleLight(r.lightRadius,i,a,1,r.lightColor),null!=r.lightRectangle&&gl.addRectangleLight(r.lightRectangle),r.burning&&gl.addCircleLight(4*r.radius,i,a,3);const ec=r.getEffectConfigs();for(let j=0;j<ec.length;j++){const c=ec[j];c.hasLight&&(c.cone&&gl.addConeLight(i,a,r.radius,c.inputAngle,c.cone.innerAngle*Math.PI/180,c.cone.distance,3),c.circle&&gl.addCircleLight(c.circle.radius,i,a,c.circle.intensity,c.circle.lightColor))}}const r=Math.max(0,Math.min(1,this.getActiveArea(e).lighting));gl.renderAndComposite(this.camera,r)}",
         ),
+        (
+            "const x=Math.round(10*this.speed)/10,_=Math.round(1e3*this.energyRegen)/1e3,v=x<r(jh).upgrades.speed.max,k=this.maxEnergy.toFixed(3)<r(jh).upgrades.max_energy.max,w=_<r(jh).upgrades.energy_regen.max,",
+            "const _u=this._ccUpg||(this._ccUpg=r(jh).upgrades),x=Math.round(10*this.speed)/10,_=Math.round(1e3*this.energyRegen)/1e3,v=x<_u.speed.max,k=Math.round(1e3*this.maxEnergy)/1e3<_u.max_energy.max,w=_<_u.energy_regen.max,",
+        ),
+        (
+            "const W=Math.round(10*z)/10,U=Math.round(1e3*B)/1e3,G=gb.get(),Y=i.usingGamepad,H=bb(cb(G,Ic.Focus,{preferGamepad:Y}),\" or \"),X=this.getPrimaryBindingLabel(G,Ic.UpgradeSpeed,Y),V=this.getPrimaryBindingLabel(G,Ic.UpgradeMaxEnergy,Y),q=this.getPrimaryBindingLabel(G,Ic.UpgradeEnergyRegen,Y),$=cb(G,Ic.AbilityOne,{preferGamepad:Y}).slice(0,2),K=cb(G,Ic.AbilityTwo,{preferGamepad:Y}).slice(0,2),J=cb(G,Ic.AbilityThree,{preferGamepad:Y}).slice(0,2),Q=this.getPrimaryBindingLabel(G,Ic.UpgradeAbilityOne,Y),Z=this.getPrimaryBindingLabel(G,Ic.UpgradeAbilityTwo,Y),ee=this.getPrimaryBindingLabel(G,Ic.UpgradeAbilityThree,Y);",
+            "const W=Math.round(10*z)/10,U=Math.round(1e3*B)/1e3,G=gb.get(),Y=i.usingGamepad;let _kb=this._ccKb;if(!_kb||_kb.G!==G||_kb.Y!==Y){const _a1=cb(G,Ic.AbilityOne,{preferGamepad:Y}).slice(0,2),_a2=cb(G,Ic.AbilityTwo,{preferGamepad:Y}).slice(0,2),_a3=cb(G,Ic.AbilityThree,{preferGamepad:Y}).slice(0,2);_kb=this._ccKb={G,Y,H:bb(cb(G,Ic.Focus,{preferGamepad:Y}),\" or \"),X:this.getPrimaryBindingLabel(G,Ic.UpgradeSpeed,Y),V:this.getPrimaryBindingLabel(G,Ic.UpgradeMaxEnergy,Y),q:this.getPrimaryBindingLabel(G,Ic.UpgradeEnergyRegen,Y),$:_a1.length?_a1:[\"Unbound\"],K:_a2.length?_a2:[\"Unbound\"],J:_a3.length?_a3:[\"Unbound\"],Q:this.getPrimaryBindingLabel(G,Ic.UpgradeAbilityOne,Y),Z:this.getPrimaryBindingLabel(G,Ic.UpgradeAbilityTwo,Y),ee:this.getPrimaryBindingLabel(G,Ic.UpgradeAbilityThree,Y)}}const{H,X,V,q,$,K,J,Q,Z,ee}=_kb;",
+        ),
+        (
+            "energyInfo(){return`${Math.floor(this.energy)} / ${this.maxEnergy}`}",
+            "energyInfo(){const a=Math.floor(this.energy),b=this.maxEnergy;return a===this._ccE1&&b===this._ccE2?this._ccES:(this._ccE1=a,this._ccE2=b,this._ccES=`${a} / ${b}`)}",
+        ),
+        (
+            "else if(0===this.upgradePoints){const r=`[${n.join(\"] or [\")}]`,o=d+t.toGuiScale(4);this.fitText(e,r,o,t.toGuiScale(10)),e.fillText(r,i+d/2,a+d+t.toGuiScale(12))}",
+            "else if(0===this.upgradePoints){const r=n._ccJ||(n._ccJ=`[${n.join(\"] or [\")}]`),o=d+t.toGuiScale(4);this.fitText(e,r,o,t.toGuiScale(10)),e.fillText(r,i+d/2,a+d+t.toGuiScale(12))}",
+        ),
     ];
 
     fn patch_bundle(url: &str, bytes: Vec<u8>) -> (Vec<u8>, bool) {

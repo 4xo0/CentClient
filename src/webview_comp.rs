@@ -641,6 +641,13 @@ impl CompWebView {
         &self.webview
     }
 
+    pub fn post_message(&self, msg: &str) {
+        let h = HSTRING::from(msg);
+        unsafe {
+            let _ = self.webview.PostWebMessageAsString(PCWSTR(h.as_ptr()));
+        }
+    }
+
     pub fn navigate(&self, url: &str) -> Result<()> {
         let u = HSTRING::from(url);
         unsafe {

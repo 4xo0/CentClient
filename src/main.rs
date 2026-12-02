@@ -3,6 +3,8 @@
 mod cache;
 mod config;
 #[cfg(target_os = "windows")]
+mod updater;
+#[cfg(target_os = "windows")]
 mod webview_comp;
 
 use clap::Parser;
@@ -23,6 +25,11 @@ const ICON_RGBA: &[u8] = include_bytes!("../assets/icon.rgba");
 #[derive(Debug)]
 enum CentEvent {
     SetFullscreen(bool),
+    #[cfg(target_os = "windows")]
+    UpdateAvailable {
+        version: String,
+        url: String,
+    },
 }
 
 #[derive(Parser, Debug)]
@@ -49,6 +56,7 @@ fn build_init_script(cfg: &CentConfig, args: &Args) -> String {
     let no_gl = args.no_webgl2;
     let no_pf = args.no_pred_fixes;
 
+    let ver = env!("CARGO_PKG_VERSION");
     let bootstrap = format!(
         "(() => {{\n\
            const c = {cfg_json};\n\
@@ -59,6 +67,7 @@ fn build_init_script(cfg: &CentConfig, args: &Args) -> String {
            if ({no_gl}) c.webgl2_shim = false;\n\
            if ({no_pf}) c.pred_fixes = false;\n\
            window.__CENT_CONFIG = c;\n\
+           window.__CENT_VERSION = '{ver}';\n\
          }})();\n"
     );
 
@@ -279,6 +288,21 @@ fn main() -> anyhow::Result<()> {
                     let _ = std::fs::write(dir.join("centclient.log"), text);
                 }
             }
+            Some("check_update") => {
+                #[cfg(target_os = "windows")]
+                if let Some(info) = updater::latest() {
+                    let _ = proxy.send_event(CentEvent::UpdateAvailable {
+                        version: info.version,
+                        url: info.url,
+                    });
+                }
+            }
+            Some("open_url") => {
+                #[cfg(target_os = "windows")]
+                if let Some(url) = val.get("url").and_then(|v| v.as_str()) {
+                    updater::open_release_url(url);
+                }
+            }
             _ => {}
         }
     }
@@ -352,6 +376,17 @@ fn main() -> anyhow::Result<()> {
 
     window.set_visible(true);
 
+    #[cfg(target_os = "windows")]
+    {
+        let proxy_u = proxy.clone();
+        updater::check_async(move |info| {
+            let _ = proxy_u.send_event(CentEvent::UpdateAvailable {
+                version: info.version,
+                url: info.url,
+            });
+        });
+    }
+
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
         let _keep_alive = (&active_webview, &_web_context);
@@ -376,6 +411,20 @@ fn main() -> anyhow::Result<()> {
             }
             Event::UserEvent(CentEvent::SetFullscreen(fs)) => {
                 window.set_fullscreen(fs.then_some(Fullscreen::Borderless(None)));
+            }
+            #[cfg(target_os = "windows")]
+            Event::UserEvent(CentEvent::UpdateAvailable { version, url }) => {
+                let msg = format!("u:{version}|{url}");
+                match &active_webview {
+                    ActiveWebView::Comp(cw) => cw.post_message(&msg),
+                    ActiveWebView::Wry(wv) => {
+                        if let Ok(json) = serde_json::to_string(&msg) {
+                            let _ = wv.evaluate_script(&format!(
+                                "window.__CC_ON_UPDATE?.({json});"
+                            ));
+                        }
+                    }
+                }
             }
             _ => {}
         }

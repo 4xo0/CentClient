@@ -154,6 +154,20 @@
   let hudEl = null;
   let loaderEl = null;
   let pendingLoading = false;
+  let availableUpdate = null;
+  let refreshUpdateUI = null;
+
+  function onUpdateMsg(raw) {
+    if (typeof raw !== "string" || raw.charCodeAt(0) !== 117 || raw.charCodeAt(1) !== 58) return;
+    const sep = raw.indexOf("|", 2);
+    if (sep <= 2) return;
+    availableUpdate = { version: raw.slice(2, sep), url: raw.slice(sep + 1) };
+    if (refreshUpdateUI) refreshUpdateUI();
+  }
+  window.__CC_ON_UPDATE = onUpdateMsg;
+  if (window.chrome?.webview?.addEventListener) {
+    window.chrome.webview.addEventListener("message", (ev) => onUpdateMsg(ev.data));
+  }
 
   window.__CENT_SET_LOADING = (active) => {
     pendingLoading = Boolean(active);
@@ -260,7 +274,35 @@
     logRow.appendChild(logBtn);
     panel.appendChild(logRow);
 
+    const verRow = document.createElement("label");
+    verRow.className = "settings-label";
+    const verLabel = document.createElement("span");
+    const curVer = window.__CENT_VERSION || "0.1.0";
+    verLabel.textContent = `Version v${curVer}`;
+    const updBtn = document.createElement("input");
+    updBtn.type = "button";
+    updBtn.className = "settings-button";
+    updBtn.style.float = "right";
+    updBtn.style.display = "none";
+    updBtn.onclick = () => {
+      if (availableUpdate?.url) postIpc({ action: "open_url", url: availableUpdate.url });
+    };
+    verRow.append(verLabel, updBtn);
+    panel.appendChild(verRow);
+
     panel.appendChild(note);
+    panel._ccSyncUpdate = (tabBtn) => {
+      if (availableUpdate) {
+        verLabel.textContent = `v${curVer} -> v${availableUpdate.version}`;
+        updBtn.value = `Update v${availableUpdate.version}`;
+        updBtn.style.display = "";
+        if (tabBtn) tabBtn.textContent = "CentClient •";
+      } else {
+        verLabel.textContent = `Version v${curVer}`;
+        updBtn.style.display = "none";
+        if (tabBtn) tabBtn.textContent = "CentClient";
+      }
+    };
     return panel;
   }
 
@@ -278,6 +320,9 @@
 
     const panel = buildSettingsPanel();
     nativeContainer.insertAdjacentElement("afterend", panel);
+    refreshUpdateUI = () => panel._ccSyncUpdate?.(tabBtn);
+    refreshUpdateUI();
+    postIpc({ action: "check_update" });
 
     tabBtn.onclick = () => {
       for (const b of cats.querySelectorAll(".settings-category")) b.classList.remove("active");
