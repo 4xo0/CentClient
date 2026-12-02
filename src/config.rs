@@ -12,6 +12,7 @@ pub struct CentConfig {
     pub webgl2_shim: bool,
     pub pred_fixes: bool,
     pub show_hud: bool,
+    pub hud_corner: String,
     pub fullscreen: bool,
 }
 
@@ -26,6 +27,7 @@ impl Default for CentConfig {
             webgl2_shim: true,
             pred_fixes: true,
             show_hud: true,
+            hud_corner: "tl".to_string(),
             fullscreen: false,
         }
     }

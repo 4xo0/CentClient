@@ -17,8 +17,8 @@
     glVendor: "",
     glRenderer: "",
     glVersion: "",
-    renderHist: new Float32Array(120),
-    rafHist: new Float32Array(120),
+    renderHist: new Float32Array(240),
+    rafHist: new Float32Array(240),
     histIdx: 0,
     histCount: 0,
   });
@@ -867,8 +867,8 @@
       const hi = stats.histIdx;
       stats.renderHist[hi] = renderMs;
       stats.rafHist[hi] = rafDt;
-      stats.histIdx = (hi + 1) % 120;
-      if (stats.histCount < 120) stats.histCount++;
+      stats.histIdx = (hi + 1) % 240;
+      if (stats.histCount < 240) stats.histCount++;
       const hadMm = prof.mmThisFrame > 0;
       prof.mmThisFrame = 0;
       if (rafDt > 0 && rafDt < 100) {

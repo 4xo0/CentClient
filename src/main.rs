@@ -30,6 +30,10 @@ enum CentEvent {
         version: String,
         url: String,
     },
+    #[cfg(target_os = "windows")]
+    UpdateStatus(String),
+    #[cfg(target_os = "windows")]
+    Exit,
 }
 
 #[derive(Parser, Debug)]
@@ -235,6 +239,7 @@ fn main() -> anyhow::Result<()> {
 
     #[cfg(target_os = "windows")]
     {
+        updater::cleanup_old_exe();
         boost_process_priority();
         set_timer_1ms(true);
     }
@@ -295,6 +300,21 @@ fn main() -> anyhow::Result<()> {
                         version: info.version,
                         url: info.url,
                     });
+                }
+            }
+            Some("install_update") => {
+                #[cfg(target_os = "windows")]
+                {
+                    let p_st = proxy.clone();
+                    let p_ex = proxy.clone();
+                    updater::install_update_async(
+                        move |s| {
+                            let _ = p_st.send_event(CentEvent::UpdateStatus(s));
+                        },
+                        move || {
+                            let _ = p_ex.send_event(CentEvent::Exit);
+                        },
+                    );
                 }
             }
             Some("open_url") => {
@@ -425,6 +445,22 @@ fn main() -> anyhow::Result<()> {
                         }
                     }
                 }
+            }
+            #[cfg(target_os = "windows")]
+            Event::UserEvent(CentEvent::UpdateStatus(msg)) => match &active_webview {
+                ActiveWebView::Comp(cw) => cw.post_message(&msg),
+                ActiveWebView::Wry(wv) => {
+                    if let Ok(json) = serde_json::to_string(&msg) {
+                        let _ = wv.evaluate_script(&format!(
+                            "window.__CC_ON_UPDATE?.({json});"
+                        ));
+                    }
+                }
+            },
+            #[cfg(target_os = "windows")]
+            Event::UserEvent(CentEvent::Exit) => {
+                set_timer_1ms(false);
+                *control_flow = ControlFlow::Exit;
             }
             _ => {}
         }

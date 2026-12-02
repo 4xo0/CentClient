@@ -158,14 +158,44 @@
   let loaderEl = null;
   let pendingLoading = false;
   let availableUpdate = null;
+  let updateState = null;
   let refreshUpdateUI = null;
 
+  function applyHudCorner(el, corner) {
+    if (!el) return;
+    const c = corner || "tl";
+    el.style.top = c[0] === "t" ? "8px" : "auto";
+    el.style.bottom = c[0] === "b" ? "8px" : "auto";
+    el.style.left = c[1] === "l" ? "8px" : "auto";
+    el.style.right = c[1] === "r" ? "8px" : "auto";
+  }
+
+  function computeLow1Fps(buf, count) {
+    if (!buf || count < 10) return 0;
+    const k = Math.max(1, Math.ceil(count * 0.01));
+    let top1 = 0, top2 = 0, top3 = 0;
+    for (let i = 0; i < count; i++) {
+      const v = buf[i];
+      if (!(v > 0 && v < 200)) continue;
+      if (v >= top1) { top3 = top2; top2 = top1; top1 = v; }
+      else if (v >= top2) { top3 = top2; top2 = v; }
+      else if (v >= top3) { top3 = v; }
+    }
+    const avg = k === 1 ? top1 : k === 2 ? (top1 + top2) * 0.5 : (top1 + top2 + top3) / 3;
+    return avg > 0 ? Math.round(1000 / avg) : 0;
+  }
+
   function onUpdateMsg(raw) {
-    if (typeof raw !== "string" || raw.charCodeAt(0) !== 117 || raw.charCodeAt(1) !== 58) return;
-    const sep = raw.indexOf("|", 2);
-    if (sep <= 2) return;
-    availableUpdate = { version: raw.slice(2, sep), url: raw.slice(sep + 1) };
-    if (refreshUpdateUI) refreshUpdateUI();
+    if (typeof raw !== "string") return;
+    if (raw.startsWith("u:")) {
+      const sep = raw.indexOf("|", 2);
+      if (sep <= 2) return;
+      availableUpdate = { version: raw.slice(2, sep), url: raw.slice(sep + 1) };
+      if (refreshUpdateUI) refreshUpdateUI();
+    } else if (raw.startsWith("up:")) {
+      updateState = raw.slice(3);
+      if (refreshUpdateUI) refreshUpdateUI();
+    }
   }
   window.__CC_ON_UPDATE = onUpdateMsg;
   if (window.chrome?.webview?.addEventListener) {
@@ -260,6 +290,26 @@
     angRow.appendChild(angSel);
     panel.appendChild(angRow);
 
+    const posRow = document.createElement("label");
+    posRow.className = "settings-label";
+    posRow.textContent = "HUD Position";
+    const posSel = document.createElement("select");
+    posSel.className = "settings-select";
+    for (const [val, txt] of [["tl", "Top-Left"], ["tr", "Top-Right"], ["bl", "Bottom-Left"], ["br", "Bottom-Right"]]) {
+      const opt = document.createElement("option");
+      opt.value = val;
+      opt.textContent = txt;
+      posSel.appendChild(opt);
+    }
+    posSel.value = cfg.hud_corner || "tl";
+    posSel.onchange = () => {
+      cfg.hud_corner = posSel.value;
+      saveConfig();
+      applyHudCorner(hudEl, cfg.hud_corner);
+    };
+    posRow.appendChild(posSel);
+    panel.appendChild(posRow);
+
     const logRow = document.createElement("label");
     logRow.className = "settings-label";
     logRow.textContent = "Diagnostics";
@@ -288,7 +338,8 @@
     updBtn.style.float = "right";
     updBtn.style.display = "none";
     updBtn.onclick = () => {
-      if (availableUpdate?.url) postIpc({ action: "open_url", url: availableUpdate.url });
+      if (!availableUpdate) return;
+      postIpc({ action: "install_update" });
     };
     verRow.append(verLabel, updBtn);
     panel.appendChild(verRow);
@@ -297,8 +348,23 @@
     panel._ccSyncUpdate = (tabBtn) => {
       if (availableUpdate) {
         verLabel.textContent = `v${curVer} -> v${availableUpdate.version}`;
-        updBtn.value = `Update v${availableUpdate.version}`;
         updBtn.style.display = "";
+        if (updateState === "downloading") {
+          updBtn.value = "Downloading...";
+          updBtn.disabled = true;
+        } else if (updateState === "relaunching") {
+          updBtn.value = "Relaunching...";
+          updBtn.disabled = true;
+        } else if (updateState && updateState.startsWith("error:")) {
+          updBtn.value = "Retry Update";
+          updBtn.disabled = false;
+          noteText.textContent = `Update failed (${updateState.slice(6)}).`;
+          reloadBtn.style.display = "none";
+          note.style.display = "flex";
+        } else {
+          updBtn.value = `Update v${availableUpdate.version}`;
+          updBtn.disabled = false;
+        }
         if (tabBtn) tabBtn.textContent = "CentClient •";
       } else {
         verLabel.textContent = `Version v${curVer}`;
@@ -361,6 +427,7 @@
     hudEl = document.createElement("div");
     hudEl.id = "cc-hud";
     hudEl.style.display = cfg.show_hud ? "block" : "none";
+    applyHudCorner(hudEl, cfg.hud_corner);
     document.body.appendChild(hudEl);
 
     if (cfg.show_hud && !window.__CENT_GL_STATS?.active) startRafCounter();
@@ -371,7 +438,16 @@
       const g = window.__CENT_GL_STATS;
       let next;
       if (g?.active) {
-        next = `gl2 ${g.fps}fps ${g.frameMs.toFixed(1)}ms | dc:${g.drawCalls} sdf:${g.sdfInstances} tri:${g.polyTris} tex:${g.texQuads} fb:${g.fallbackDraws}`;
+        const low1 = computeLow1Fps(g.rafHist, g.histCount);
+        const lowPart = low1 > 0 ? ` (1% ${low1})` : "";
+        let netPart = "";
+        try {
+          const net = window.__CC_NET?.();
+          if (net && net.ping > 0) {
+            netPart = ` | ${Math.round(net.ping)}ms ±${Math.round(net.jitter)}ms`;
+          }
+        } catch (_) {}
+        next = `gl2 ${g.fps}fps${lowPart} ${g.frameMs.toFixed(1)}ms${netPart} | dc:${g.drawCalls} sdf:${g.sdfInstances} tri:${g.polyTris} tex:${g.texQuads} fb:${g.fallbackDraws}`;
       } else {
         startRafCounter();
         next = `2d ${rafFps}fps`;
