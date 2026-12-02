@@ -39,10 +39,12 @@
     return `avg=${(sum / arr.length).toFixed(2)}ms p50=${p(0.5).toFixed(2)}ms p95=${p(0.95).toFixed(2)}ms p99=${p(0.99).toFixed(2)}ms max=${arr[arr.length - 1].toFixed(2)}ms`;
   }
 
-  function formatBucket(label, b) {
+  function formatBucket(label, b, isAvg) {
     if (!b || !b.n) return `${label}: n=0`;
-    const fps = b.dt > 0 ? Math.round(1000 / b.dt) : 0;
-    return `${label} (n=${b.n}): ~${fps}fps dt=${b.dt.toFixed(2)}ms render=${b.render.toFixed(2)}ms gap=${b.gap.toFixed(2)}ms [prep=${b.prep.toFixed(2)} area=${b.area.toFixed(2)} ent=${b.ent.toFixed(2)} hud=${b.hud.toFixed(2)} flush=${b.flush.toFixed(2)}]`;
+    const inv = isAvg ? 1 : 1 / b.n;
+    const dt = b.dt * inv;
+    const fps = dt > 0 ? Math.round(1000 / dt) : 0;
+    return `${label} (n=${b.n}): ~${fps}fps dt=${dt.toFixed(2)}ms render=${(b.render * inv).toFixed(2)}ms gap=${(b.gap * inv).toFixed(2)}ms [prep=${(b.prep * inv).toFixed(2)} area=${(b.area * inv).toFixed(2)} ent=${(b.ent * inv).toFixed(2)} hud=${(b.hud * inv).toFixed(2)} flush=${(b.flush * inv).toFixed(2)}]`;
   }
 
   function formatLogs() {
@@ -61,9 +63,12 @@
     if (p) {
       lines.push(
         `input: mm=${p.mmHz}Hz (peak ${p.peakMmHz}Hz) pm=${p.pmHz}Hz (peak ${p.peakPmHz}Hz)`,
-        formatBucket("prof idle/wasd", p.idle),
-        formatBucket("prof mouse-on ", p.mdOn),
-        formatBucket("prof mouse-mv ", p.mouse)
+        formatBucket("prof no-mm idle  ", p.noMmIdle, false),
+        formatBucket("prof no-mm active", p.noMmActive, false),
+        formatBucket("prof on-mm frame ", p.onMm, false),
+        p.worstWin
+          ? `${formatBucket("prof worst-mouse ", p.worstWin, true)} mm=${p.worstWin.mmHz}Hz pm=${p.worstWin.pmHz}Hz`
+          : "prof worst-mouse : n=0"
       );
     }
     lines.push(`errors (${errLog.length}):${errLog.length ? "\n  " + errLog.join("\n  ") : " none"}`);

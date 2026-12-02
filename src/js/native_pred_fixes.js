@@ -73,6 +73,7 @@
     c.addEventListener("mousemove", () => {
       if (p) {
         p.mmCount++;
+        p.mmThisFrame++;
         p.lastMoveMs = performance.now();
       }
     }, { capture: true, passive: true });

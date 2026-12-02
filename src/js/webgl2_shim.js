@@ -26,6 +26,7 @@
   const makeBucket = () => ({ n: 0, dt: 0, render: 0, gap: 0, prep: 0, area: 0, ent: 0, hud: 0, flush: 0 });
   const prof = (window.__CENT_PROF = {
     lastMoveMs: 0,
+    mmThisFrame: 0,
     mouseDown: false,
     mmCount: 0,
     pmCount: 0,
@@ -39,9 +40,13 @@
     entMs: 0,
     hudMs: 0,
     flushMs: 0,
-    idle: makeBucket(),
-    mouse: makeBucket(),
-    mdOn: makeBucket(),
+    noMmIdle: makeBucket(),
+    noMmActive: makeBucket(),
+    onMm: makeBucket(),
+    win: makeBucket(),
+    winMm: 0,
+    winPm: 0,
+    worstWin: null,
   });
 
   if (cfg.webgl2_shim === false) return;
@@ -859,37 +864,64 @@
       stats.rafHist[hi] = rafDt;
       stats.histIdx = (hi + 1) % 120;
       if (stats.histCount < 120) stats.histCount++;
+      const hadMm = prof.mmThisFrame > 0;
+      prof.mmThisFrame = 0;
       if (rafDt > 0 && rafDt < 100) {
-        const sinceMove = now - prof.lastMoveMs;
-        const b = sinceMove <= 50 ? prof.mouse : (sinceMove > 80 ? (prof.mouseDown ? prof.mdOn : prof.idle) : null);
-        if (b) {
-          b.n++;
-          const a = b.n < 60 ? 1 / b.n : 0.04;
-          const gap = rafDt > renderMs ? rafDt - renderMs : 0;
-          b.dt += (rafDt - b.dt) * a;
-          b.render += (renderMs - b.render) * a;
-          b.gap += (gap - b.gap) * a;
-          b.prep += (prof.prepMs - b.prep) * a;
-          b.area += (prof.areaMs - b.area) * a;
-          b.ent += (prof.entMs - b.ent) * a;
-          b.hud += (prof.hudMs - b.hud) * a;
-          b.flush += (flushMs - b.flush) * a;
-        }
-      }
-      const rdt = now - prof.rateLastMs;
-      if (rdt >= 500) {
-        prof.mmHz = Math.round((prof.mmCount * 1000) / rdt);
-        prof.pmHz = Math.round((prof.pmCount * 1000) / rdt);
-        if (prof.mmHz > prof.peakMmHz) prof.peakMmHz = prof.mmHz;
-        if (prof.pmHz > prof.peakPmHz) prof.peakPmHz = prof.pmHz;
-        prof.mmCount = 0;
-        prof.pmCount = 0;
-        prof.rateLastMs = now;
+        const gap = rafDt > renderMs ? rafDt - renderMs : 0;
+        const b = hadMm ? prof.onMm : (prof.mouseDown ? prof.noMmActive : prof.noMmIdle);
+        b.n++;
+        b.dt += rafDt;
+        b.render += renderMs;
+        b.gap += gap;
+        b.prep += prof.prepMs;
+        b.area += prof.areaMs;
+        b.ent += prof.entMs;
+        b.hud += prof.hudMs;
+        b.flush += flushMs;
+        const w = prof.win;
+        w.n++;
+        w.dt += rafDt;
+        w.render += renderMs;
+        w.gap += gap;
+        w.prep += prof.prepMs;
+        w.area += prof.areaMs;
+        w.ent += prof.entMs;
+        w.hud += prof.hudMs;
+        w.flush += flushMs;
       }
       fpsFrames++;
       const dt = now - fpsLastMs;
       if (dt >= 400) {
-        stats.fps = Math.round((fpsFrames * 1000) / dt);
+        const curFps = Math.round((fpsFrames * 1000) / dt);
+        stats.fps = curFps;
+        const wMmHz = Math.round((prof.mmCount * 1000) / dt);
+        const wPmHz = Math.round((prof.pmCount * 1000) / dt);
+        prof.mmHz = wMmHz;
+        prof.pmHz = wPmHz;
+        if (wMmHz > prof.peakMmHz) prof.peakMmHz = wMmHz;
+        if (wPmHz > prof.peakPmHz) prof.peakPmHz = wPmHz;
+        const w = prof.win;
+        if (w.n >= 40 && wMmHz >= 100 && (!prof.worstWin || curFps < prof.worstWin.fps)) {
+          const inv = 1 / w.n;
+          prof.worstWin = {
+            fps: curFps,
+            n: w.n,
+            mmHz: wMmHz,
+            pmHz: wPmHz,
+            dt: w.dt * inv,
+            render: w.render * inv,
+            gap: w.gap * inv,
+            prep: w.prep * inv,
+            area: w.area * inv,
+            ent: w.ent * inv,
+            hud: w.hud * inv,
+            flush: w.flush * inv,
+          };
+        }
+        w.n = w.dt = w.render = w.gap = w.prep = w.area = w.ent = w.hud = w.flush = 0;
+        prof.mmCount = 0;
+        prof.pmCount = 0;
+        prof.rateLastMs = now;
         fpsFrames = 0;
         fpsLastMs = now;
       }
