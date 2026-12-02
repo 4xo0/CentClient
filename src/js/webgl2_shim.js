@@ -1158,6 +1158,8 @@
     let arcX = 0, arcY = 0, arcR = 0, arcStart = 0, arcSweep = 6.2831853;
     let rectX = 0, rectY = 0, rectW = 0, rectH = 0;
     let pathCurX = 0, pathCurY = 0;
+    let hasPendingMove = false, pendingMoveX = 0, pendingMoveY = 0;
+    const circleBatch = [];
     const pathOps = [];
     let pathHasCurves = false;
 
@@ -1183,12 +1185,26 @@
       pathHasCurves = false;
       if (pathKind === 1) {
         tessellateArc(arcX, arcY, arcR, arcStart, arcStart + arcSweep, false);
+      } else if (pathKind === 4) {
+        for (let k = 0; k < circleBatch.length; k += 3) {
+          const cx = circleBatch[k], cy = circleBatch[k + 1], cr = circleBatch[k + 2];
+          pathOps.push(0, cx + cr, cy);
+          tessellateArc(cx, cy, cr, 0, 6.2831853, false);
+          pathOps.push(2);
+        }
+        circleBatch.length = 0;
       } else if (pathKind === 2) {
         pathOps.push(0, rectX, rectY);
         pathOps.push(1, rectX + rectW, rectY);
         pathOps.push(1, rectX + rectW, rectY + rectH);
         pathOps.push(1, rectX, rectY + rectH);
         pathOps.push(2);
+      }
+      if (hasPendingMove) {
+        hasPendingMove = false;
+        pathCurX = pendingMoveX;
+        pathCurY = pendingMoveY;
+        pathOps.push(0, pendingMoveX, pendingMoveY);
       }
       pathKind = 3;
     }
@@ -1821,6 +1837,8 @@
       beginPath() {
         pathKind = 0;
         pathOps.length = 0;
+        circleBatch.length = 0;
+        hasPendingMove = false;
         pathHasCurves = false;
       },
 
@@ -1830,18 +1848,39 @@
         if (sweep >= 6.28318 || sweep <= -6.28318) sweep = 6.2831853;
         else sweep = ((sweep % 6.2831853) + 6.2831853) % 6.2831853;
         const sa = ccw ? endAngle : startAngle;
+        const isFull = sweep >= 6.28318;
         if (pathKind === 0) {
+          hasPendingMove = false;
           pathKind = 1;
           arcX = x; arcY = y; arcR = r;
           arcStart = sa; arcSweep = sweep;
-        } else {
-          upgradeToComplex();
-          tessellateArc(x, y, r, startAngle, endAngle, Boolean(ccw));
+          return;
         }
+        if (isFull && pathKind === 3 && pathOps.length === 3 && pathOps[0] === 0 && Math.abs(pathOps[1] - x) < 1e-3 && Math.abs(pathOps[2] - y) < 1e-3) {
+          pathOps.length = 0;
+          pathKind = 1;
+          arcX = x; arcY = y; arcR = r;
+          arcStart = sa; arcSweep = sweep;
+          return;
+        }
+        if (isFull && pathKind === 1 && arcSweep >= 6.28318 && (!hasPendingMove || (Math.abs(pendingMoveX - x) < 1e-3 && Math.abs(pendingMoveY - y) < 1e-3))) {
+          hasPendingMove = false;
+          pathKind = 4;
+          circleBatch.length = 0;
+          circleBatch.push(arcX, arcY, arcR, x, y, r);
+          return;
+        }
+        if (isFull && pathKind === 4 && (!hasPendingMove || (Math.abs(pendingMoveX - x) < 1e-3 && Math.abs(pendingMoveY - y) < 1e-3))) {
+          hasPendingMove = false;
+          circleBatch.push(x, y, r);
+          return;
+        }
+        upgradeToComplex();
+        tessellateArc(x, y, r, startAngle, endAngle, Boolean(ccw));
       },
 
       rect(x, y, w, h) {
-        if (pathKind === 0) {
+        if (pathKind === 0 && !hasPendingMove) {
           pathKind = 2;
           rectX = x; rectY = y; rectW = w; rectH = h;
         } else {
@@ -1851,6 +1890,14 @@
       },
 
       moveTo(x, y) {
+        if ((pathKind === 1 && arcSweep >= 6.28318) || pathKind === 4) {
+          hasPendingMove = true;
+          pendingMoveX = x;
+          pendingMoveY = y;
+          pathCurX = x;
+          pathCurY = y;
+          return;
+        }
         upgradeToComplex();
         pathCurX = x; pathCurY = y;
         pathOps.push(0, x, y);
@@ -1897,6 +1944,13 @@
         if (pathKind === 0) return;
         if (pathKind === 1 && !needsFallback(fillIsComplex)) {
           pushSdf(arcX, arcY, arcR, 0, m0, m1, m2, m3, tx, ty, 0, 0, arcStart, arcSweep, applyAlpha(fillU32, globalAlpha), 0);
+          return;
+        }
+        if (pathKind === 4 && !needsFallback(fillIsComplex)) {
+          const col = applyAlpha(fillU32, globalAlpha);
+          for (let k = 0; k < circleBatch.length; k += 3) {
+            pushSdf(circleBatch[k], circleBatch[k + 1], circleBatch[k + 2], 0, m0, m1, m2, m3, tx, ty, 0, 0, 0, 6.2831853, col, 0);
+          }
           return;
         }
         if (
@@ -1955,6 +2009,13 @@
         if (pathKind === 0) return;
         if (pathKind === 1 && !needsFallback(strokeIsComplex)) {
           pushSdf(arcX, arcY, arcR, lineWidth, m0, m1, m2, m3, tx, ty, 1, 0, arcStart, arcSweep, applyAlpha(strokeU32, globalAlpha), 0);
+          return;
+        }
+        if (pathKind === 4 && !needsFallback(strokeIsComplex)) {
+          const col = applyAlpha(strokeU32, globalAlpha);
+          for (let k = 0; k < circleBatch.length; k += 3) {
+            pushSdf(circleBatch[k], circleBatch[k + 1], circleBatch[k + 2], lineWidth, m0, m1, m2, m3, tx, ty, 1, 0, 0, 6.2831853, col, 0);
+          }
           return;
         }
         if (pathKind === 2 && !needsFallback(strokeIsComplex)) {
