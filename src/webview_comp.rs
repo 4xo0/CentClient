@@ -21,16 +21,17 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_MOUSE_EVENT_KIND_WHEEL, COREWEBVIEW2_MOUSE_EVENT_KIND_X_BUTTON_DOUBLE_CLICK,
     COREWEBVIEW2_MOUSE_EVENT_KIND_X_BUTTON_DOWN, COREWEBVIEW2_MOUSE_EVENT_KIND_X_BUTTON_UP,
     COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS, COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
-    CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2, ICoreWebView2CompositionController,
-    ICoreWebView2Controller, ICoreWebView2Controller2, ICoreWebView2Environment,
-    ICoreWebView2Environment3, ICoreWebView2EnvironmentOptions,
-    ICoreWebView2WebMessageReceivedEventArgs,
+    COREWEBVIEW2_PROCESS_KIND_BROWSER, COREWEBVIEW2_PROCESS_KIND_GPU,
+    COREWEBVIEW2_PROCESS_KIND_RENDERER, CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2,
+    ICoreWebView2CompositionController, ICoreWebView2Controller, ICoreWebView2Controller2,
+    ICoreWebView2Environment, ICoreWebView2Environment3, ICoreWebView2Environment8,
+    ICoreWebView2EnvironmentOptions, ICoreWebView2WebMessageReceivedEventArgs,
 };
 use webview2_com::{
     AddScriptToExecuteOnDocumentCreatedCompletedHandler, CoreWebView2EnvironmentOptions,
     CreateCoreWebView2CompositionControllerCompletedHandler,
     CreateCoreWebView2EnvironmentCompletedHandler, CursorChangedEventHandler,
-    WebMessageReceivedEventHandler, wait_with_pump,
+    ProcessInfosChangedEventHandler, WebMessageReceivedEventHandler, wait_with_pump,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::DirectComposition::{
@@ -377,10 +378,42 @@ unsafe extern "system" fn subclass_proc(
     unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
 }
 
+fn boost_env_processes(env8: &ICoreWebView2Environment8) {
+    unsafe {
+        let Ok(list) = env8.GetProcessInfos() else {
+            return;
+        };
+        let mut count = 0u32;
+        if list.Count(&mut count).is_err() {
+            return;
+        }
+        for i in 0..count {
+            let Ok(info) = list.GetValueAtIndex(i) else {
+                continue;
+            };
+            let mut kind = COREWEBVIEW2_PROCESS_KIND_BROWSER;
+            let mut pid = 0i32;
+            if info.Kind(&mut kind).is_ok()
+                && info.ProcessId(&mut pid).is_ok()
+                && pid > 0
+                && matches!(
+                    kind,
+                    COREWEBVIEW2_PROCESS_KIND_BROWSER
+                        | COREWEBVIEW2_PROCESS_KIND_RENDERER
+                        | COREWEBVIEW2_PROCESS_KIND_GPU
+                )
+            {
+                crate::boost_pid(pid as u32);
+            }
+        }
+    }
+}
+
 pub struct CompWebView {
     _dcomp_device: IDCompositionDevice,
     _dcomp_target: IDCompositionTarget,
     _dcomp_visual: IDCompositionVisual,
+    _env8: Option<ICoreWebView2Environment8>,
     _comp: ICoreWebView2CompositionController,
     controller: ICoreWebView2Controller,
     webview: ICoreWebView2,
@@ -440,6 +473,22 @@ impl CompWebView {
         }
         let env = wait_with_pump(env_rx)
             .map_err(|e| anyhow!("wait env failed: {e}"))??;
+        let env8 = env.cast::<ICoreWebView2Environment8>().ok();
+        if let Some(ref e8) = env8 {
+            boost_env_processes(e8);
+            let proc_handler = ProcessInfosChangedEventHandler::create(Box::new(|sender, _| {
+                if let Some(s) = sender
+                    && let Ok(e8) = s.cast::<ICoreWebView2Environment8>()
+                {
+                    boost_env_processes(&e8);
+                }
+                Ok(())
+            }));
+            let mut proc_tok = std::mem::MaybeUninit::zeroed();
+            unsafe {
+                let _ = e8.add_ProcessInfosChanged(&proc_handler, proc_tok.as_mut_ptr());
+            }
+        }
         let env3: ICoreWebView2Environment3 = env
             .cast()
             .context("ICoreWebView2Environment3 unsupported")?;
@@ -573,10 +622,15 @@ impl CompWebView {
             }
         }
 
+        if let Some(ref e8) = env8 {
+            boost_env_processes(e8);
+        }
+
         Ok(Self {
             _dcomp_device: dcomp_device,
             _dcomp_target: dcomp_target,
             _dcomp_visual: dcomp_visual,
+            _env8: env8,
             _comp: comp,
             controller,
             webview,

@@ -73,6 +73,8 @@ fn build_browser_args(cfg: &CentConfig) -> String {
         "--disable-default-apps",
         "--disable-component-update",
         "--disable-domain-reliability",
+        "--disable-renderer-accessibility",
+        "--disable-smooth-scrolling",
         "--no-first-run",
     ];
     let mut disabled: Vec<&str> = vec![
@@ -122,17 +124,31 @@ fn set_timer_1ms(enable: bool) {
         fn timeBeginPeriod(u_period: u32) -> u32;
         fn timeEndPeriod(u_period: u32) -> u32;
     }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetModuleHandleA(lp_module_name: *const u8) -> isize;
+        fn GetProcAddress(h_module: isize, lp_proc_name: *const u8) -> *const std::ffi::c_void;
+    }
     unsafe {
         if enable {
             timeBeginPeriod(1);
         } else {
             timeEndPeriod(1);
         }
+        let ntdll = GetModuleHandleA(b"ntdll.dll\0".as_ptr());
+        if ntdll != 0 {
+            let p = GetProcAddress(ntdll, b"NtSetTimerResolution\0".as_ptr());
+            if !p.is_null() {
+                let f: unsafe extern "system" fn(u32, u8, *mut u32) -> i32 = std::mem::transmute(p);
+                let mut cur = 0u32;
+                let _ = f(5000, u8::from(enable), &mut cur);
+            }
+        }
     }
 }
 
 #[cfg(target_os = "windows")]
-fn boost_process_priority() {
+unsafe fn boost_process_handle(proc: isize) {
     #[repr(C)]
     struct ProcessPowerThrottlingState {
         version: u32,
@@ -141,7 +157,6 @@ fn boost_process_priority() {
     }
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn GetCurrentProcess() -> isize;
         fn SetPriorityClass(h_process: isize, dw_priority_class: u32) -> i32;
         fn SetProcessInformation(
             h_process: isize,
@@ -155,7 +170,6 @@ fn boost_process_priority() {
     const POWER_THROTTLING_CURRENT_VERSION: u32 = 1;
     const MASK: u32 = 0x1 | 0x4;
     unsafe {
-        let proc = GetCurrentProcess();
         let _ = SetPriorityClass(proc, HIGH_PRIORITY_CLASS);
         let state = ProcessPowerThrottlingState {
             version: POWER_THROTTLING_CURRENT_VERSION,
@@ -168,6 +182,37 @@ fn boost_process_priority() {
             &state,
             std::mem::size_of::<ProcessPowerThrottlingState>() as u32,
         );
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn boost_process_priority() {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> isize;
+    }
+    unsafe {
+        boost_process_handle(GetCurrentProcess());
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn boost_pid(pid: u32) {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn OpenProcess(dw_desired_access: u32, b_inherit_handle: i32, dw_process_id: u32) -> isize;
+        fn CloseHandle(h_object: isize) -> i32;
+    }
+    const PROCESS_SET_INFORMATION: u32 = 0x0200;
+    if pid == 0 {
+        return;
+    }
+    unsafe {
+        let h = OpenProcess(PROCESS_SET_INFORMATION, 0, pid);
+        if h != 0 {
+            boost_process_handle(h);
+            let _ = CloseHandle(h);
+        }
     }
 }
 
